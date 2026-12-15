@@ -3,7 +3,7 @@
 body{background:#fff;color:#000;font:17px/1.5 Georgia,serif;display:flex;flex-direction:column;max-width:40rem;margin:auto;padding:0 12px}
 h1{font-size:1.4rem;margin:12px 0 0}#stats{border-block:3px double #000;padding:4px 0}#log{flex:1;overflow-y:auto;min-height:0}.you{font-weight:bold}
 #chips,#bar{display:flex;flex-wrap:wrap;gap:6px;padding:4px 0}button,input{font:inherit;color:#000;background:#fff;border:2px solid #000;padding:6px 10px}input{flex:1;min-width:0}
-</style></head><body><h1>The One-Room Tavern</h1><div id="status">Loading brain…</div><button id="chat">Turn on chatty mode (Gemma, big download)</button><div id="stats"></div><div id="log"></div><div id="chips"></div>
+</style></head><body><h1>The One-Room Tavern</h1><div id="status">Loading brain…</div><button id="chat">Turn on chatty mode (Gemma 32-bit, big download)</button><div id="stats"></div><div id="log"></div><div id="chips"></div>
 <div id="bar"><input id="in" placeholder="What do you do?" autocomplete="off"><button id="go">Do it</button></div>
 <script>
 const $=id=>document.getElementById(id);
@@ -112,7 +112,7 @@ try{
  const vec=async t=>(await embed(t,{pooling:'mean',normalize:true})).data;
  const bank=[];for(const [k,[,ex]] of Object.entries(A))for(const e of [k,...ex])bank.push([k,await vec(e)]);
  brain=async c=>{const q=await vec(c);let best=['',0];for(const [k,v] of bank){const s=v.reduce((a,x,i)=>a+x*q[i],0);if(s>best[1])best=[k,s]}return best};
- $('status').textContent='Brain ready. (v5)';
+ $('status').textContent='Brain ready. (v6)';
 }catch(e){$('status').textContent='Brain failed, keywords only: '+e.message}
 </script><script type="module">
 const btn=document.getElementById('chat'),log=document.getElementById('log');
@@ -121,10 +121,9 @@ btn.onclick=async()=>{
  try{
   const gpu=navigator.gpu&&await navigator.gpu.requestAdapter();
   if(!gpu)throw new Error('This browser has no WebGPU');
-  if(!gpu.features.has('shader-f16'))throw new Error('This GPU lacks shader-f16');
   navigator.storage?.persist?.();
   const {CreateMLCEngine}=await import('https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.85/+esm');
-  const llm=await CreateMLCEngine('gemma3-1b-it-q4f16_1-MLC',{initProgressCallback:p=>btn.textContent='Loading Gemma: '+Math.round(p.progress*100)+'%'},{context_window_size:4096,sliding_window_size:-1});
+  const llm=await CreateMLCEngine('gemma3-1b-it-q4f32_1-MLC',{initProgressCallback:p=>btn.textContent='Loading Gemma: '+Math.round(p.progress*100)+'%'},{context_window_size:4096,sliding_window_size:-1});
   btn.textContent='Chatty mode on';
   window.narrate=async(said,happened)=>{
    window.busy=true;
