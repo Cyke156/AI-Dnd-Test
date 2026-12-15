@@ -2,12 +2,20 @@
 :root{color-scheme:light}*{box-sizing:border-box}html,body{height:100%;margin:0}
 body{background:#fff;color:#000;font:17px/1.5 Georgia,serif;display:flex;flex-direction:column;max-width:40rem;margin:auto;padding:0 12px}
 h1{font-size:1.4rem;margin:12px 0 0}#stats{border-top:3px double #000;padding:4px 0}#dbg{font:12px/1.3 monospace;border-bottom:3px double #000;padding:2px 0 4px}#log{flex:1;overflow-y:auto;min-height:0}.you{font-weight:bold}
-#ld{position:fixed;inset:0;background:#fff;z-index:9;display:flex;align-items:center;justify-content:center;text-align:center;padding:20px}#ld[hidden]{display:none}progress{width:80%;height:18px}
+#ld{position:fixed;inset:0;background:#fff;z-index:9;display:flex;align-items:center;justify-content:center;text-align:center;padding:20px}#ld[hidden]{display:none}#dbgv{position:fixed;inset:0;background:#fff;z-index:20;display:flex;flex-direction:column;padding:8px;gap:6px}#dbgv[hidden]{display:none}#dbgText{flex:1;width:100%;font:12px/1.3 monospace;color:#000;background:#fff;border:2px solid #000}.dbar{display:flex;flex-wrap:wrap;gap:6px}progress{width:80%;height:18px}
 #chips,#bar{display:flex;flex-wrap:wrap;gap:6px;padding:4px 0}button,input{font:inherit;color:#000;background:#fff;border:2px solid #000;padding:6px 10px}input{flex:1;min-width:0}
-</style></head><body><h1>The One-Room Tavern</h1><div id="status">Loading brain…</div><button id="chat">Turn on chatty mode (Llama 1B, big download)</button><button id="dbgBtn">Hide meters</button><div id="ld" hidden><div><p id="ldt">Waking Brom up…</p><progress id="ldbar" max="100" value="0"></progress><p><small>Chatty mode stays on after this. The first time downloads the model, later loads come from your tablet’s storage.</small></p><button id="ldskip">Play without it for now</button></div></div><div id="stats"></div><div id="dbg"></div><div id="log"></div><div id="chips"></div>
+</style></head><body><h1>The One-Room Tavern</h1><div id="status">Loading brain…</div><button id="chat">Turn on chatty mode (Llama 1B, big download)</button><button id="dbgBtn">Hide meters</button><button id="dbgOpen">Debug log</button><div id="ld" hidden><div><p id="ldt">Waking Brom up…</p><progress id="ldbar" max="100" value="0"></progress><p><small>Chatty mode stays on after this. The first time downloads the model, later loads come from your tablet’s storage.</small></p><button id="ldskip">Play without it for now</button></div></div><div id="stats"></div><div id="dbg"></div><div id="log"></div><div id="chips"></div>
+<div id="dbgv" hidden><div class="dbar"><button id="dbgCopy">Copy all</button><button id="dbgCopyLast">Copy last turn</button><button id="dbgClear">Clear</button><button id="dbgClose">Close</button></div><textarea id="dbgText" readonly></textarea></div>
 <div id="bar"><input id="in" placeholder="What do you do?" autocomplete="off"><button id="go">Do it</button></div>
 <script>
 const $=id=>document.getElementById(id);
+const VER='v22',DL={txt:'',turn:0};
+try{DL.txt=localStorage.getItem('dbglog')||''}catch{}
+function dlog(s){DL.txt+=`[${new Date().toLocaleTimeString()}] ${s}\n`;if(DL.txt.length>60000)DL.txt=DL.txt.slice(-50000);try{localStorage.setItem('dbglog',DL.txt)}catch{}const e=document.getElementById('dbgText');if(e&&!document.getElementById('dbgv').hidden)e.value=DL.txt}
+window.dlog=dlog;
+addEventListener('error',e=>dlog('ERROR: '+e.message+' (line '+e.lineno+')'));
+addEventListener('unhandledrejection',e=>dlog('UNHANDLED: '+(e.reason&&e.reason.message||e.reason)));
+dlog('=== SESSION '+VER+' | webgpu: '+(!!navigator.gpu)+' | '+innerWidth+'x'+innerHeight+' | '+navigator.userAgent);
 const A={ // action: [keywords, brain examples]
 kill:['kill(ed)?|murder(ed)?|slay|slew|strangle|assassinate|execute|butcher',['end its life','make it dead']],
 extinguish:['extinguish|put (\\w+ )*out|snuff|blow out',['stop the flame']],
@@ -86,6 +94,7 @@ function capWords(r,max){const w=r.split(/\s+/);if(w.length<=max)return r;const 
 const CLAIM_WORDS=/\b(debts?|owe[sd]?|coins?|coppers?|gold|silver|rewards?|bount(?:y|ies)|fees?|tax(?:es)?|rent|father|mother|dad|mum|mom|wife|husband|son|daughter|brother|sister|cousin|uncle|aunt|family|ancestors?|yesterday|tomorrow|ago|years?|decades?|weeks?|months?|remember when|used to|back in|last time|the other day|once upon)\b/gi;
 const NUMS=/\b(\d+|two|three|four|five|six|seven|eight|nine|ten|twenty|thirty|forty|fifty|hundred|dozens?)\b/gi;
 function claimWhy(sent,ctx){
+ if(/\bthe player\b/i.test(sent))return 'meta: the player';
  if(BACKSTORY.test(sent))return 'backstory';
  for(const m of sent.matchAll(CLAIM_WORDS))if(!ctx.includes(m[0].toLowerCase()))return 'invented '+m[0].toLowerCase();
  for(const m of sent.matchAll(NUMS))if(!ctx.includes(m[0].toLowerCase()))return 'invented number '+m[0].toLowerCase();
@@ -93,12 +102,13 @@ function claimWhy(sent,ctx){
  for(let i=1;i<w.length;i++){const x=w[i].replace(/[^A-Za-z]/g,'');if(/^[A-Z][a-z]{2,}$/.test(x)&&!/[.!?]$/.test(w[i-1])&&!ctx.includes(x.toLowerCase()))return 'new name '+x}
  return ''}
 function cleanReply(s,b,ctx){
- const parts=s.match(/[^.!?]+[.!?]+["”']?\s*|[^.!?]+$/g)||[s],rej=[],keep=[];
+ const parts=s.match(/[^.!?]+[.!?]+["”']?\s*|[^.!?]+$/g)||[s],rej=[],keep=[],tr=[];
  for(const x of parts){const why=claimWhy(x,ctx);if(why)rej.push(why);else keep.push(x)}
- let r=keep.slice(0,b.sent).join('').trim();if(!r)return {text:'',rej};
- r=capWords(r,Math.round(b.words*1.3));
+ if(keep.length>b.sent)tr.push('sentence cap');
+ let r=keep.slice(0,b.sent).join('').trim();if(!r)return {text:'',rej,tr};
+ {const r0=r;r=capWords(r,Math.round(b.words*1.3));if(r!==r0)tr.push('word cap')}
  if(/^\s*"/.test(s))r='"'+r.replace(/^"+|"+$/g,'')+'"';else if((r.match(/"/g)||[]).length%2)r+='"';
- return {text:r,rej}}
+ return {text:r,rej,tr}}
 function trimSentence(s){s=s.trim();if(/[.!?]["”']?$/.test(s))return s;const m=[...s.matchAll(/[.!?]["”']?(?=\s|$)/g)].pop();return m&&m.index+m[0].length>=12?s.slice(0,m.index+m[0].length):s.replace(/[,;:\s]+$/,'')+'…'}
 const TONE={furious:'furious and ready to fight',angry:'angry and hostile',hate:'cold and hateful',wary:'wary and unfriendly',fond:'warm and fond',friendly:'friendly, in a gruff way',neutral:'grumpy and neutral'};
 
@@ -131,14 +141,15 @@ let flavN=0;
 const pick=(a,n)=>{const o=[];for(let i=0;i<Math.min(n,a.length);i++)o.push(a[(flavN+i)%a.length]);return o};
 // the event's size (how much it mattered to the speaker) sets the length; the details are true things in the room right now, picked by the code
 function plan(k){
- const imp=IMP[k]||0,died=EV.some(e=>new RegExp(STATUS[DEATH].became+'\\.').test(e)),words=died||imp>=40?90:imp>=15?55:30;
+ const imp=IMP[k]||0,died=EV.some(e=>new RegExp(STATUS[DEATH].became+'\\.').test(e)),words=died||imp>=40?150:imp>=15?90:40;
  const props=SCENE.filter(w=>w!==k&&E[w].detail&&!is(w,'gone')&&!(S[w]||{}).broken).map(w=>typeof E[w].detail==='function'?E[w].detail(S[w],w):E[w].detail).filter(Boolean);
  const details=[...pick(E[k].habit||[],1).map(h=>E[k].nm+' '+h),...pick(props,2)];flavN++;
  return {words,sent:Math.max(1,Math.round(words/20)),details}}
-function buildPrompt(said,happened,k,pl){
+function buildPrompt(said,happened,k,pl){return buildPrompt0(said,happened,k,pl).replace(/\bThe player\b/g,'You').replace(/\bthe player\b/g,'you')} // the facts say 'the player'; the model should say 'you'
+function buildPrompt0(said,happened,k,pl){
  const B=NPCS[k],D=E[k],rm=reasonMem(k),notes=B.mem.filter(m=>m!==rm).slice(-3).map(m=>m.t+(m.n>1?` (${m.n} times)`:'')).join(' '),why=rm?reason(k,rm):'';
  pl.ctx=[said,happened,pl.details.join(' '),E[k].bio||'',E[k].desc,roomNow(),why,notes].join(' ').toLowerCase(); // everything the model was legitimately told, used by the claim check
- return `You voice ${D.nm}, ${D.desc}. ${D.nm} ${D.style||'speaks plainly in short sentences'}.${D.bio?' '+D.bio:''} In the room: ${roomNow()}. ${D.nm}'s mood right now: ${mood(k)}.${why?' Reason: '+why:''}${notes?' Remembers: '+notes:''}\nThe game already decided what happens. Use only the facts given; invent no events, items, family, years or backstory.\nPlayer: ${said}\nWhat happened: ${happened.trim()||'Nothing physical, the player only talks.'}${pl.details.length?'\nTrue details you may use for color: '+pl.details.join('; ')+'.':''}\nReply as ${D.nm}, in character and in that mood, about ${pl.words} words. Restyle the facts above in ${D.nm}'s own voice. Use only the facts and details given; add no new people, names, numbers, money, family or past events.`}
+ return `You voice ${D.nm}, ${D.desc}. ${D.nm} ${D.style||'speaks plainly in short sentences'}.${D.bio?' '+D.bio:''} In the room: ${roomNow()}. ${D.nm}'s mood right now: ${mood(k)}.${why?' Reason: '+why:''}${notes?' Remembers: '+notes:''}\nThe game already decided what happens. Use only the facts given; invent no events, items, family, years or backstory.\nPlayer: ${said}\nWhat happened: ${happened.trim()||'Nothing physical happened; you only talk.'}${pl.details.length?'\nTrue details you may use for color: '+pl.details.join('; ')+'.':''}\nReply as ${D.nm}, in character and in that mood, about ${pl.words} words. Restyle the facts above in ${D.nm}'s own voice, speaking to the player as "you" and never saying "the player". Use only the facts and details given; add no new people, names, numbers, money, family or past events.`}
 // the true reason for how a speaker feels: the latest thing done to something linked to them. Built from the link table and memory, never from the model.
 const reasonMem=k=>[...NPCS[k].mem].reverse().find(x=>x.s&&x.s!==k&&E[k].links&&E[k].links[x.s]); // latest remembered act on something this speaker is linked to
 const reason=(k,m)=>`the player ${NOTE[m.v]} ${fill(((LINK[E[k].links[m.s]]||{}).of)||'{s}',E[k].nm,E[m.s].nm||m.s)}.`; // said once in the prompt, so it is left out of the plain memory list
@@ -225,8 +236,8 @@ const keyword=c=>Object.keys(A).find(k=>new RegExp(`\\b(${A[k][0]})(s|ing|ting|p
 async function clause(c){
  if(/\b(don'?t|do not|never)\b/.test(c))return say('You bravely do not do that.');
  mod=/gently|softly|carefully/.test(c)?'soft':/violently|angrily|hard\b/.test(c)?'rough':/secretly|quietly|sneakily/.test(c)?'secret':'';
- let v=keyword(c);
- if(!v&&brain){const [g,s]=await brain(c);if(s>.45){v=g;say(`(Brain guessed: ${g})`)}else if(s>.28){pending={g,c};return say(`Did you mean “${g}”? Type yes, or rephrase.`)}}
+ let v=keyword(c);dlog('clause: "'+c+'" | manner: '+(mod||'-')+' | keyword: '+(v||'-'));
+ if(!v&&brain){const [g,s]=await brain(c);dlog('MiniLM guess: '+g+' ('+s.toFixed(2)+')');if(s>.45){v=g;say(`(Brain guessed: ${g})`)}else if(s>.28){pending={g,c};return say(`Did you mean “${g}”? Type yes, or rephrase.`)}}
  if(!v)return say('No idea what that means. Nothing happened.');
  run(v,c)}
 function run(v,c){
@@ -248,7 +259,7 @@ async function go(){
  quote=(t.match(/"([^"]*)"/)||[])[1]||'';t=t.replace(/"[^"]*"/g,' ');
  if(t==='restart')return reset();
  const before=$('log').children.length;facts=[];talkTo=null;EV=[];IMP={};pend=[];window.rej='';
- say('> '+raw,'you');
+ say('> '+raw,'you');DL.turn++;dlog('=== TURN '+DL.turn+' ===\ninput: '+raw+'\nchatty: '+(window.narrate?'on':'off'));
  if(hp<=0)return say('You are out cold. Type restart.');
  if(pending&&/^(yes|y|yeah)$/.test(t)){mod='';run(pending.g,pending.c);pending=null}
  else{pending=null;
@@ -259,10 +270,17 @@ async function go(){
   if(wb.length>1){wb[0].textContent=cap(joinList(wb.map(p=>p.dataset.wb))+' won’t burn.');wb.slice(1).forEach(p=>p.remove())}}
  for(const P of Object.values(NPCS))P.ang=Math.max(0,P.ang-5); // moods cool off, grudges (affection, flags) do not
  stats();
+ dlog('game output:\n'+[...$('log').children].slice(before+1).map(p=>'  '+p.textContent).join('\n')+'\nstate: '+$('stats').textContent+'\nmeters: '+$('dbg').textContent+'\nevents: '+EV.join(' ')+' | facts: '+facts.join(' ')+' | quote: '+quote);
  if(!window.narrate)return;
- const vk=hp>0?voice():null;let canned='';for(const p of pend){if(vk&&p.who===vk){if(p.fact)facts.push(p.fact);canned=canned||p.canned||''}else say(p.canned)} // the voiced one's lines become Llama's facts, everyone else's print as they are
+ const vk=hp>0?voice():null;dlog('voice: '+(vk||'nobody (plain narration)')+' | importance: '+JSON.stringify(IMP));let canned='';for(const p of pend){if(vk&&p.who===vk){if(p.fact)facts.push(p.fact);canned=canned||p.canned||''}else say(p.canned)} // the voiced one's lines become Llama's facts, everyone else's print as they are
  if(vk)await narrate(raw,EV.slice(0,5).join(' ')+' '+facts.join(' '),vk,canned)}
 $('go').onclick=go;$('in').onkeydown=e=>{if(e.key==='Enter')go()};
+async function copyText(t,b){try{await navigator.clipboard.writeText(t)}catch{const e=$('dbgText');e.value=t;e.select();document.execCommand('copy');e.value=DL.txt}const o=b.textContent;b.textContent='Copied!';setTimeout(()=>b.textContent=o,1200)}
+$('dbgOpen').onclick=()=>{$('dbgv').hidden=false;const e=$('dbgText');e.value=DL.txt;e.scrollTop=1e9};
+$('dbgClose').onclick=()=>{$('dbgv').hidden=true};
+$('dbgCopy').onclick=()=>copyText(DL.txt,$('dbgCopy'));
+$('dbgCopyLast').onclick=()=>copyText('=== TURN '+(DL.txt.split('=== TURN ').pop()),$('dbgCopyLast'));
+$('dbgClear').onclick=()=>{DL.txt='';try{localStorage.removeItem('dbglog')}catch{}$('dbgText').value=''};
 $('dbgBtn').onclick=()=>{const d=$('dbg');d.hidden=!d.hidden;$('dbgBtn').textContent=d.hidden?'Show meters':'Hide meters'};
 const chipName=k=>E[k].nm||'the '+k;{const[a,b]=npcs();var CHIPS=['look',b&&'scare '+chipName(b),'sit and drink',a&&'compliment '+chipName(a),'restart'].filter(Boolean)}
 for(const c of CHIPS){const b=document.createElement('button');b.textContent=c;b.onclick=()=>{$('in').value=c;go()};$('chips').append(b)}
@@ -276,8 +294,8 @@ try{
  const vec=async t=>(await embed(t,{pooling:'mean',normalize:true})).data;
  const bank=[];for(const [k,[,ex]] of Object.entries(A))for(const e of [k,...ex])bank.push([k,await vec(e)]);
  brain=async c=>{const q=await vec(c);let best=['',0];for(const [k,v] of bank){const s=v.reduce((a,x,i)=>a+x*q[i],0);if(s>best[1])best=[k,s]}return best};
- $('status').textContent='Brain ready. (v20)';
-}catch(e){$('status').textContent='Brain failed, keywords only: '+e.message}
+ $('status').textContent='Brain ready. (v22)';dlog('MiniLM ready');
+}catch(e){dlog('MINILM FAILED: '+e.message);$('status').textContent='Brain failed, keywords only: '+e.message}
 </script><script type="module">
 const btn=document.getElementById('chat'),log=document.getElementById('log'),ld=document.getElementById('ld'),bar=document.getElementById('ldbar'),ldt=document.getElementById('ldt');
 const ls={get:k=>{try{return localStorage.getItem(k)}catch{return null}},set:(k,v)=>{try{localStorage.setItem(k,v)}catch{}}};
@@ -299,21 +317,22 @@ async function start(auto){
    let d=0;const tick=setInterval(()=>{p.textContent=E[k].nm+' is thinking'+'.'.repeat(d++%4)},350);p.textContent=E[k].nm+' is thinking';log.scrollTop=1e9;
    try{
     // the code decides the mood and what he remembers; the model only voices it
-    const D=E[k],pl=plan(k),prompt=buildPrompt(said,happened,k,pl);
-    const stream=await llm.chat.completions.create({messages:[{role:'user',content:prompt}],max_tokens:Math.min(220,pl.words*2),temperature:0.6,stream:true});
-    let out='';for await(const c of stream){clearInterval(tick);out+=c.choices[0]?.delta?.content||'';p.textContent=D.nm+': '+out;log.scrollTop=1e9}
+    const D=E[k],pl=plan(k),prompt=buildPrompt(said,happened,k,pl);dlog('PROMPT to Llama (voice: '+k+'):\n'+prompt+'\nplan: '+JSON.stringify({words:pl.words,sent:pl.sent,details:pl.details}));
+    const t0=performance.now();const stream=await llm.chat.completions.create({messages:[{role:'user',content:prompt}],max_tokens:Math.min(340,Math.round(pl.words*2.2)),temperature:0.6,stream:true});
+    let out='',tf=0;for await(const c of stream){clearInterval(tick);if(!tf)tf=performance.now();out+=c.choices[0]?.delta?.content||'';p.textContent=D.nm+': '+out;log.scrollTop=1e9}
     const res=cleanReply(out,pl,pl.ctx),txt=trimSentence(res.text);
-    window.rej=res.rej.length?'rejected: '+res.rej.join(', '):'';
+    dlog('RAW OUTPUT ('+Math.round(tf-t0)+' ms to first word, '+Math.round(performance.now()-t0)+' ms total):\n'+out+'\nrejected: '+JSON.stringify(res.rej)+' | trimmed: '+JSON.stringify(res.tr)+'\nFINAL: '+txt+'\nplain-line fallback available: '+(canned||'-'));
+    window.rej=[res.rej.length&&'rejected: '+res.rej.join(', '),res.tr.length&&'trimmed: '+res.tr.join(', ')].filter(Boolean).join(' | ');
     if(txt.split(/\s+/).filter(Boolean).length>=3)p.textContent=D.nm+': '+txt;
     else if(canned){p.textContent=D.nm+': '+canned;window.rej=(window.rej?window.rej+', ':'rejected: ')+'used plain line'}
     else{p.remove();window.rej=window.rej||'rejected: empty'}
     stats();
-   }catch(e){clearInterval(tick);p.textContent='Llama choked: '+e.message}
+   }catch(e){clearInterval(tick);dlog('LLAMA ERROR: '+e.message);p.textContent='Llama choked: '+e.message}
    window.busy=false;
   };
-  on=true;ls.set('chatty','1');
+  on=true;ls.set('chatty','1');dlog('chatty mode on');
   btn.textContent='Chatty mode on (tap to turn off)';
- }catch(e){btn.textContent='Chatty mode failed: '+e.message+' (tap to retry)'}
+ }catch(e){dlog('CHATTY FAILED: '+e.message);btn.textContent='Chatty mode failed: '+e.message+' (tap to retry)'}
  btn.disabled=false;starting=false;ld.hidden=true;
 }
 btn.onclick=()=>{if(on){ls.set('chatty','0');location.reload()}else start(false)};
