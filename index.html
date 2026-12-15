@@ -76,14 +76,23 @@ const nm=n=>E[n].nm||'the '+n;
 const cap=s=>s.charAt(0).toUpperCase()+s.slice(1);
 const clamp=(x,a,b)=>Math.min(b,Math.max(a,x));
 const npcs=()=>SCENE.filter(k=>E[k].npc).sort((a,b)=>E[a].ord-E[b].ord);
-const speaker=()=>SCENE.find(k=>E[k].speaks&&!S[k].dead);
-const introList=()=>{const l=SCENE.map(k=>E[k].intro);return l.slice(0,-1).join(', ')+' and '+l[l.length-1]};
+const gone=k=>!!(S[k]&&S[k].dead); // the one place that says whether something is dead
+const speaker=()=>SCENE.find(k=>E[k].speaks&&!gone(k));
+const voice=()=>talkTo&&!gone(talkTo)?talkTo:speaker(); // who Llama voices: the one you acted on, unless they died
+const joinList=l=>l.length>1?l.slice(0,-1).join(', ')+' and '+l[l.length-1]:l[0]||'nobody';
+const introList=()=>joinList(SCENE.map(k=>E[k].intro));
+const roomNow=()=>joinList(SCENE.filter(k=>!gone(k)).map(k=>E[k].intro));
+const deadNow=()=>SCENE.filter(gone).map(nm);
+// everything Llama is told, built from game state only. The model never sees numbers, only the conclusion.
+function buildPrompt(said,happened,k){
+ const B=NPCS[k],D=E[k],notes=B.mem.slice(-3).map(m=>m.t+(m.n>1?` (${m.n} times)`:'')).join(' '),dead=deadNow();
+ return `You voice ${D.nm}, ${D.desc}. In the room: ${roomNow()}.${dead.length?' Dead: '+dead.join(', ')+'.':''} ${D.nm}'s mood right now: ${mood(k)}.${notes?' Remembers: '+notes:''}\nThe game already decided what happens; never change it or add items.\nPlayer: ${said}\nWhat happened: ${happened.trim()||'Nothing physical, the player only talks.'}\nReply with ${D.nm}'s spoken answer only, one or two short sentences, in that mood.`}
 function say(t,c){const p=document.createElement('p');p.textContent=cap(t);if(c)p.className=c;$('log').append(p);$('log').scrollTop=1e9}
 function reset(){hp=10;bag=[];last=pending=null;S={};NPCS={};for(const k of SCENE){S[k]={...(E[k].init||{})};if(E[k].npc)NPCS[k]={aff:0,ang:0,flags:{},mem:[],rep:{}}}
  $('log').innerHTML='';say(cap(introList())+'. Behave. (You won’t.)');stats()}
 function mood(k){const P=NPCS[k],T={...TONE,...E[k].tone};return P.ang>=60?T.furious:P.ang>=30?T.angry:P.aff<=-50?T.hate:P.aff<=-15?T.wary:P.aff>=50?T.fond:P.aff>=15?T.friendly:T.neutral}
-function dbg(){return npcs().map(k=>{const P=NPCS[k],f=Object.keys(P.flags);return `${cap(E[k].nm||k)}: aff ${Math.round(P.aff)}, ang ${Math.round(P.ang)}${f.length?' ['+f.join(',')+']':''}`}).join(' | ')}
-function stats(){$('stats').textContent=`HP ${Math.max(hp,0)}. ${npcs().filter(k=>E[k].speaks&&!S[k].dead).map(k=>`${nm(k)} is ${mood(k)}.`).join(' ')} Bag: ${bag.join(', ')||'empty'}.`;$('dbg').textContent=dbg()}
+function dbg(){return npcs().map(k=>{if(gone(k))return `${cap(E[k].nm||k)}: dead`;const P=NPCS[k],f=Object.keys(P.flags);return `${cap(E[k].nm||k)}: aff ${Math.round(P.aff)}, ang ${Math.round(P.ang)}${f.length?' ['+f.join(',')+']':''}`}).join(' | ')}
+function stats(){$('stats').textContent=`HP ${Math.max(hp,0)}. ${npcs().filter(k=>E[k].speaks&&!gone(k)).map(k=>`${nm(k)} is ${mood(k)}.`).join(' ')} Bag: ${bag.join(', ')||'empty'}.`;$('dbg').textContent=dbg()}
 function hurt(n){hp-=n;say(`You take ${n} damage.`)}
 // spoken lines: printed normally, but in chatty mode Llama does the talking, so they become hidden facts for it
 const quip=(canned,fact)=>{if(window.narrate){if(fact)facts.push(fact)}else say(canned)};
@@ -100,7 +109,7 @@ function effects(v,n,t){
  return out}
 function note(P,v,s){if(!NOTE[v])return;const t=`The player ${NOTE[v]} ${nm(s)}.`;const L=P.mem[P.mem.length-1];if(L&&L.t===t)L.n++;else{P.mem.push({t,n:1});if(P.mem.length>5)P.mem.shift()}}
 function apply(e,v){
- if(!S[e.who]||S[e.who].dead)return; // not in this scene, or dead
+ if(!S[e.who]||gone(e.who))return; // not in this scene, or dead
  if(mod==='secret'&&Math.random()<.5)return say('Nobody noticed. Suspiciously competent.');
  const P=NPCS[e.who],D=E[e.who];let [da,dg]=WEIGHTS[e.cat],m=e.m;
  if(mod==='soft'&&e.cat==='hostile')m*=.2;
@@ -122,7 +131,7 @@ function rel(v,n,t){for(const e of effects(v,n,t))apply(e,v)}
 
 function act(v,n,t){
  const o=S[n],x=E[n],live=x.alive,N=nm(n),R=()=>rel(v,n,t),rx=x.react||{},r=rx[v]||(v==='break'&&rx.hit)||{},sp=q=>q.f?quip(q.t,q.f):q.q?quip(q.t):say(q.t);
- if(o.dead&&v!=='look')return say(`${N} is dead. Let it rest.`);
+ if(gone(n)&&v!=='look')return say(`${N} is dead. Let it rest.`);
  if(x.speaks&&v!=='look'&&!talkTo)talkTo=n; // first talker you act on is who Llama voices
  if(o.broken&&!['look','take','throw'].includes(v))return say(`The ${n} is in pieces. Your handiwork.`);
  switch(v){
@@ -188,7 +197,7 @@ async function go(){
  if(hp<=0)say('You black out. Type restart.');
  for(const P of Object.values(NPCS))P.ang=Math.max(0,P.ang-5); // moods cool off, grudges (affection, flags) do not
  stats();
- if(window.narrate)await narrate(raw,[...$('log').children].slice(before+1).map(p=>p.textContent).join(' ')+' '+facts.join(' '),talkTo||speaker())}
+ if(window.narrate&&voice())await narrate(raw,[...$('log').children].slice(before+1).map(p=>p.textContent).join(' ')+' '+facts.join(' '),voice())}
 $('go').onclick=go;$('in').onkeydown=e=>{if(e.key==='Enter')go()};
 $('dbgBtn').onclick=()=>{const d=$('dbg');d.hidden=!d.hidden;$('dbgBtn').textContent=d.hidden?'Show meters':'Hide meters'};
 for(const c of ['look','scare the cat','sit and drink','compliment Brom','restart']){const b=document.createElement('button');b.textContent=c;b.onclick=()=>{$('in').value=c;go()};$('chips').append(b)}
@@ -202,7 +211,7 @@ try{
  const vec=async t=>(await embed(t,{pooling:'mean',normalize:true})).data;
  const bank=[];for(const [k,[,ex]] of Object.entries(A))for(const e of [k,...ex])bank.push([k,await vec(e)]);
  brain=async c=>{const q=await vec(c);let best=['',0];for(const [k,v] of bank){const s=v.reduce((a,x,i)=>a+x*q[i],0);if(s>best[1])best=[k,s]}return best};
- $('status').textContent='Brain ready. (v12)';
+ $('status').textContent='Brain ready. (v13)';
 }catch(e){$('status').textContent='Brain failed, keywords only: '+e.message}
 </script><script type="module">
 const btn=document.getElementById('chat'),log=document.getElementById('log'),ld=document.getElementById('ld'),bar=document.getElementById('ldbar'),ldt=document.getElementById('ldt');
@@ -225,8 +234,7 @@ async function start(auto){
    let d=0;const tick=setInterval(()=>{p.textContent=E[k].nm+' is thinking'+'.'.repeat(d++%4)},350);p.textContent=E[k].nm+' is thinking';log.scrollTop=1e9;
    try{
     // the code decides the mood and what he remembers; the model only voices it
-    const B=NPCS[k],D=E[k],notes=B.mem.slice(-3).map(m=>m.t+(m.n>1?` (${m.n} times)`:'')).join(' ');
-    const prompt=`You voice ${D.nm}, ${D.desc}. In the room: ${introList()}. ${D.nm}'s mood right now: ${mood(k)}.${notes?' Remembers: '+notes:''}\nThe game already decided what happens; never change it or add items.\nPlayer: ${said}\nWhat happened: ${happened.trim()||'Nothing physical, the player only talks.'}\nReply with ${D.nm}'s spoken answer only, one or two short sentences, in that mood.`;
+    const D=E[k],prompt=buildPrompt(said,happened,k);
     const stream=await llm.chat.completions.create({messages:[{role:'user',content:prompt}],max_tokens:60,temperature:0.8,stream:true});
     let out='';for await(const c of stream){clearInterval(tick);out+=c.choices[0]?.delta?.content||'';p.textContent=D.nm+': '+out;log.scrollTop=1e9}
    }catch(e){clearInterval(tick);p.textContent='Llama choked: '+e.message}
