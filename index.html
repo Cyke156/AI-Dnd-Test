@@ -4,7 +4,7 @@ body{background:#fff;color:#000;font:17px/1.5 Georgia,serif;display:flex;flex-di
 h1{font-size:1.4rem;margin:12px 0 0}#stats{border-top:3px double #000;padding:4px 0}#dbg{font:12px/1.3 monospace;border-bottom:3px double #000;padding:2px 0 4px}#log{flex:1;overflow-y:auto;min-height:0}.you{font-weight:bold}
 #ld{position:fixed;inset:0;background:#fff;z-index:9;display:flex;align-items:center;justify-content:center;text-align:center;padding:20px}#ld[hidden]{display:none}#dbgv{position:fixed;inset:0;background:#fff;z-index:20;display:flex;flex-direction:column;padding:8px;gap:6px}#dbgv[hidden]{display:none}#dbgText{flex:1;width:100%;font:12px/1.3 monospace;color:#000;background:#fff;border:2px solid #000}.dbar{display:flex;flex-wrap:wrap;gap:6px}progress{width:80%;height:18px}
 #chips,#bar{display:flex;flex-wrap:wrap;gap:6px;padding:4px 0}button,input{font:inherit;color:#000;background:#fff;border:2px solid #000;padding:6px 10px}input{flex:1;min-width:0}
-</style></head><body><h1>The One-Room Tavern</h1><div id="status">Loading brain…</div><button id="chat">Turn on chatty mode (Llama 1B, big download)</button><button id="dbgBtn">Hide meters</button><button id="dbgOpen">Debug log</button><div id="ld" hidden><div><p id="ldt">Waking Brom up…</p><progress id="ldbar" max="100" value="0"></progress><p><small>Chatty mode stays on after this. The first time downloads the model, later loads come from your tablet’s storage.</small></p><button id="ldskip">Play without it for now</button></div></div><div id="stats"></div><div id="dbg"></div><div id="log"></div><div id="chips"></div>
+</style></head><body><h1>The One-Room Tavern</h1><div id="status">Loading brain…</div><button id="chat">Turn on chatty mode (Llama 1B, big download)</button><button id="dbgBtn">Hide meters</button><button id="dbgOpen">Debug log</button><button id="lenBtn"></button><div id="ld" hidden><div><p id="ldt">Waking Brom up…</p><progress id="ldbar" max="100" value="0"></progress><p><small>Chatty mode stays on after this. The first time downloads the model, later loads come from your tablet’s storage.</small></p><button id="ldskip">Play without it for now</button></div></div><div id="stats"></div><div id="dbg"></div><div id="log"></div><div id="chips"></div>
 <div id="dbgv" hidden><div class="dbar"><button id="dbgCopy">Copy all</button><button id="dbgCopyLast">Copy last turn</button><button id="dbgClear">Clear</button><button id="dbgClose">Close</button></div><textarea id="dbgText" readonly></textarea></div>
 <div id="bar"><input id="in" placeholder="What do you do?" autocomplete="off"><button id="go">Do it</button></div>
 <script>
@@ -137,19 +137,21 @@ const joinList=l=>l.length>1?l.slice(0,-1).join(', ')+' and '+l[l.length-1]:l[0]
 const introList=()=>joinList(SCENE.map(k=>E[k].intro));
 const roomNow=()=>joinList(SCENE.filter(k=>!is(k,'gone')).map(k=>E[k].intro));
 // everything Llama is told, built from game state only. The model never sees numbers, only the conclusion.
+const LENS={short:[30,45,60],medium:[40,70,100],long:[40,90,150]};
+const lenKey=()=>{try{return localStorage.getItem('len')||'medium'}catch{return 'medium'}};
 let flavN=0;
 const pick=(a,n)=>{const o=[];for(let i=0;i<Math.min(n,a.length);i++)o.push(a[(flavN+i)%a.length]);return o};
 // the event's size (how much it mattered to the speaker) sets the length; the details are true things in the room right now, picked by the code
 function plan(k){
- const imp=IMP[k]||0,died=EV.some(e=>new RegExp(STATUS[DEATH].became+'\\.').test(e)),words=died||imp>=40?150:imp>=15?90:40;
+ const imp=IMP[k]||0,died=EV.some(e=>new RegExp(STATUS[DEATH].became+'\\.').test(e)),LV=LENS[lenKey()]||LENS.medium,words=died||imp>=40?LV[2]:imp>=15?LV[1]:LV[0];
  const props=SCENE.filter(w=>w!==k&&E[w].detail&&!is(w,'gone')&&!(S[w]||{}).broken).map(w=>typeof E[w].detail==='function'?E[w].detail(S[w],w):E[w].detail).filter(Boolean);
  const details=[...pick(E[k].habit||[],1).map(h=>E[k].nm+' '+h),...pick(props,2)];flavN++;
  return {words,sent:Math.max(1,Math.round(words/20)),details}}
-function buildPrompt(said,happened,k,pl){return buildPrompt0(said,happened,k,pl).replace(/\bThe player\b/g,'You').replace(/\bthe player\b/g,'you')} // the facts say 'the player'; the model should say 'you'
+function buildPrompt(said,happened,k,pl){return buildPrompt0(said,happened,k,pl).replace(/\bThe player\b/g,'The stranger').replace(/\bthe player\b/g,'the stranger')} // the facts say 'the player'; the model reads 'the stranger' (calling the player "you" confused who did what)
 function buildPrompt0(said,happened,k,pl){
  const B=NPCS[k],D=E[k],rm=reasonMem(k),notes=B.mem.filter(m=>m!==rm).slice(-3).map(m=>m.t+(m.n>1?` (${m.n} times)`:'')).join(' '),why=rm?reason(k,rm):'';
  pl.ctx=[said,happened,pl.details.join(' '),E[k].bio||'',E[k].desc,roomNow(),why,notes].join(' ').toLowerCase(); // everything the model was legitimately told, used by the claim check
- return `You voice ${D.nm}, ${D.desc}. ${D.nm} ${D.style||'speaks plainly in short sentences'}.${D.bio?' '+D.bio:''} In the room: ${roomNow()}. ${D.nm}'s mood right now: ${mood(k)}.${why?' Reason: '+why:''}${notes?' Remembers: '+notes:''}\nThe game already decided what happens. Use only the facts given; invent no events, items, family, years or backstory.\nPlayer: ${said}\nWhat happened: ${happened.trim()||'Nothing physical happened; you only talk.'}${pl.details.length?'\nTrue details you may use for color: '+pl.details.join('; ')+'.':''}\nReply as ${D.nm}, in character and in that mood, about ${pl.words} words. Restyle the facts above in ${D.nm}'s own voice, speaking to the player as "you" and never saying "the player". Use only the facts and details given; add no new people, names, numbers, money, family or past events.`}
+ return `You voice ${D.nm}, ${D.desc}. ${D.nm} ${D.style||'speaks plainly in short sentences'}.${D.bio?' '+D.bio:''} In the room: ${roomNow()}. ${D.nm}'s mood right now: ${mood(k)}.${why?' Reason: '+why:''}${notes?' Remembers: '+notes:''}\nThe game already decided what happens. Use only the facts given; invent no events, items, family, years or backstory.\nThe stranger says or does: ${said}\nWhat happened: ${happened.trim()||'Nothing physical happened; the stranger only talks.'}${pl.details.length?'\nTrue details you may use for color: '+pl.details.join('; ')+'.':''}\nReply as ${D.nm}, in character and in that mood, about ${pl.words} words. Restyle the facts above in ${D.nm}'s own voice, speaking directly to the stranger who is talking to you. Use only the facts and details given; add no new people, names, numbers, money, family or past events.`}
 // the true reason for how a speaker feels: the latest thing done to something linked to them. Built from the link table and memory, never from the model.
 const reasonMem=k=>[...NPCS[k].mem].reverse().find(x=>x.s&&x.s!==k&&E[k].links&&E[k].links[x.s]); // latest remembered act on something this speaker is linked to
 const reason=(k,m)=>`the player ${NOTE[m.v]} ${fill(((LINK[E[k].links[m.s]]||{}).of)||'{s}',E[k].nm,E[m.s].nm||m.s)}.`; // said once in the prompt, so it is left out of the plain memory list
@@ -275,6 +277,7 @@ async function go(){
  const vk=hp>0?voice():null;dlog('voice: '+(vk||'nobody (plain narration)')+' | importance: '+JSON.stringify(IMP));let canned='';for(const p of pend){if(vk&&p.who===vk){if(p.fact)facts.push(p.fact);canned=canned||p.canned||''}else say(p.canned)} // the voiced one's lines become Llama's facts, everyone else's print as they are
  if(vk)await narrate(raw,EV.slice(0,5).join(' ')+' '+facts.join(' '),vk,canned)}
 $('go').onclick=go;$('in').onkeydown=e=>{if(e.key==='Enter')go()};
+{const lb=$('lenBtn'),ks=Object.keys(LENS),show=()=>lb.textContent='Reply length: '+lenKey();show();lb.onclick=()=>{const n=ks[(ks.indexOf(lenKey())+1)%ks.length];try{localStorage.setItem('len',n)}catch{}show();dlog('reply length set to '+n)}}
 async function copyText(t,b){try{await navigator.clipboard.writeText(t)}catch{const e=$('dbgText');e.value=t;e.select();document.execCommand('copy');e.value=DL.txt}const o=b.textContent;b.textContent='Copied!';setTimeout(()=>b.textContent=o,1200)}
 $('dbgOpen').onclick=()=>{$('dbgv').hidden=false;const e=$('dbgText');e.value=DL.txt;e.scrollTop=1e9};
 $('dbgClose').onclick=()=>{$('dbgv').hidden=true};
@@ -294,7 +297,7 @@ try{
  const vec=async t=>(await embed(t,{pooling:'mean',normalize:true})).data;
  const bank=[];for(const [k,[,ex]] of Object.entries(A))for(const e of [k,...ex])bank.push([k,await vec(e)]);
  brain=async c=>{const q=await vec(c);let best=['',0];for(const [k,v] of bank){const s=v.reduce((a,x,i)=>a+x*q[i],0);if(s>best[1])best=[k,s]}return best};
- $('status').textContent='Brain ready. (v22)';dlog('MiniLM ready');
+ $('status').textContent='Brain ready. (v23)';dlog('MiniLM ready');
 }catch(e){dlog('MINILM FAILED: '+e.message);$('status').textContent='Brain failed, keywords only: '+e.message}
 </script><script type="module">
 const btn=document.getElementById('chat'),log=document.getElementById('log'),ld=document.getElementById('ld'),bar=document.getElementById('ldbar'),ldt=document.getElementById('ldt');
@@ -312,7 +315,7 @@ async function start(auto){
   const worker=new Worker('worker.js',{type:'module'});
   const llm=await CreateWebWorkerMLCEngine(worker,'Llama-3.2-1B-Instruct-q4f32_1-MLC',{initProgressCallback:p=>{const pc=Math.round(p.progress*100);bar.value=pc;ldt.textContent=(auto?'Waking Brom up… ':'Loading Llama… ')+pc+'%';btn.textContent='Loading Llama: '+pc+'%'}});
   window.narrate=async(said,happened,k,canned)=>{
-   window.busy=true;
+   window.busy=true;ls.set('gen','1');
    const p=document.createElement('p');p.style.fontStyle='italic';log.append(p);
    let d=0;const tick=setInterval(()=>{p.textContent=E[k].nm+' is thinking'+'.'.repeat(d++%4)},350);p.textContent=E[k].nm+' is thinking';log.scrollTop=1e9;
    try{
@@ -328,7 +331,7 @@ async function start(auto){
     else{p.remove();window.rej=window.rej||'rejected: empty'}
     stats();
    }catch(e){clearInterval(tick);dlog('LLAMA ERROR: '+e.message);p.textContent='Llama choked: '+e.message}
-   window.busy=false;
+   window.busy=false;ls.set('gen','0');
   };
   on=true;ls.set('chatty','1');dlog('chatty mode on');
   btn.textContent='Chatty mode on (tap to turn off)';
@@ -337,6 +340,7 @@ async function start(auto){
 }
 btn.onclick=()=>{if(on){ls.set('chatty','0');location.reload()}else start(false)};
 document.getElementById('ldskip').onclick=()=>{ld.hidden=true};
+if(ls.get('gen')==='1'){ls.set('gen','0');ls.set('len','short');dlog('PREVIOUS SESSION DIED WHILE LLAMA WAS REPLYING. Reply length set to short.');document.getElementById('status').textContent='Last session crashed mid-reply, so reply length was set to Short.';const lb=document.getElementById('lenBtn');if(lb)lb.textContent='Reply length: short'}
 if(ls.get('chatty')==='1')start(true);
 </script>
 </body></html>
