@@ -41,15 +41,15 @@ const E={
  chair:{al:'chair',intro:'a chair',owner:'barkeep',look:'A wobbly wooden chair.',heavy:'It will not fit, even on your back. You wear it like a sad turtle, then give up.',flammable:'The chair goes up in flames.',sittable:'You sit. It wobbles. Peace, briefly.'},
  mug:{al:'mug|ale|drink',intro:'a mug of ale',owner:'barkeep',look:o=>o.empty?'An empty mug.':'A mug of suspicious ale.',drinkable:1},
  candle:{al:'candle|flame',intro:'a lit candle',owner:'barkeep',look:o=>o.lit?'A lit candle.':'A dead candle.',init:{lit:1},breaks:false,lightable:'The candle goes out. Moody.'},
- cat:{al:'cat|kitty',intro:'a cat',alive:1,npc:1,ord:2,warmth:.5,temper:1.5,
+ cat:{al:'cat|kitty',intro:'a cat',alive:1,npc:1,small:1,ord:2,warmth:.5,temper:1.5,
   desc:'a fat, judgmental tavern cat',lash:{at:60,dmg:1,text:'The cat claws you.'},twitch:'The cat’s tail lashes.',
-  look:'A fat cat. It judges you.',dead:'A very still cat.',dodge:['The cat dodges and retaliates.',2],
+  look:'A fat cat. It judges you.',looks:{dead:'A very still cat.'},dodge:['The cat dodges and retaliates.',2],
   react:{scare:{t:'The cat puffs up and vanishes under the table, then returns to glare.'},insult:{t:'The cat has heard worse from better.'},compliment:{t:'The cat agrees with you.'},
    talk:{t:'“Mrrp.”'},kiss:{t:'The cat allows one second, then claws.',d:1},pet:{t:'The cat purrs. Something likes you.'},smell:{t:'Smells like dust and arrogance.'},
    drink:{t:'The cat knocks the mug over.'},kill:{t:'The cat goes still. The room goes very quiet.',dies:1}}},
  barkeep:{al:'barkeep|brom|bartender|keeper',intro:'Brom the barkeep',nm:'Brom',alive:1,npc:1,speaks:1,witness:1,ord:1,warmth:1,temper:1,
   desc:'a gruff, sarcastic barkeep in a small fantasy tavern',lash:{at:60,dmg:3,text:'Brom clobbers you.'},twitch:'Brom’s eye twitches.',
-  look:'Brom. Built like a fridge.',gift:'Brom accepts the {i} and calms down a little.',as:{pet:'creepy'},
+  look:'Brom. Built like a fridge.',heavy:'Brom is far too heavy to carry.',style:'speaks in a dry, blunt way, in short sentences, without name-calling',bio:'He owns this tavern.',gift:'Brom accepts the {i} and calms down a little.',as:{pet:'creepy'},
   talk:(P,q)=>/buy|sell|menu|price|order/.test(q||'')?['“Ale. That’s the whole menu. Three coppers, and you owe me for the damage.”','Brom sells only ale, three coppers a mug, and wants payment for the damage.']:[P.ang>=30?'“Touch one more thing.”':P.aff<=-30?'“Get out of my sight.”':P.aff>=30?'“You’re alright, for a menace.”':'“Break it, you buy it.”'],
   react:{scare:{t:'“Boo yourself,” says Brom.',f:'Brom is unimpressed by the threat.'},insult:{t:'Brom’s jaw tightens.'},compliment:{t:'Brom blushes, somehow.'},
    kiss:{t:'“That costs extra.”',f:'Brom is unimpressed by the kiss.'},pet:{t:'Brom removes your arm.',soft:'Brom permits it, deeply confused.'},
@@ -58,7 +58,7 @@ const E={
   desc:'a timid, by-the-book young town guard who is afraid of trouble',lash:{at:40,dmg:0,text:'Pip squeaks and ducks behind the barrel.'},twitch:'Pip’s spear trembles.',
   op:{theft:2,hostile:2,rude:1.5,murder:1.5,creepy:2},
   tone:{furious:'panicking and shrieking',angry:'jumpy and frightened',hate:'trembling with resentment',wary:'nervous and suspicious',fond:'shy and grateful',friendly:'nervous but warm',neutral:'nervous and by-the-book'},
-  look:'Pip, a very young guard in very large armor.',
+  look:'Pip, a very young guard in very large armor.',heavy:'Pip is too heavy in all that armor.',style:'speaks in a nervous, polite way and never insults anyone',
   talk:P=>[P.ang>=20?'“I am warning you, citizen!”':P.aff>=30?'“Everything is under control. Mostly.”':'“Er. Move along, citizen.”'],
   react:{scare:{t:'Pip yelps and nearly drops his spear.'},insult:{t:'Pip looks like he might cry.'},compliment:{t:'Pip blushes and stands a little straighter.'},
    kiss:{t:'Pip turns the color of a boiled beet.'},pet:{t:'“Please do not touch the uniform,” squeaks Pip.',f:'Pip objects to being touched.'},
@@ -71,33 +71,45 @@ const CAT={extinguish:'neutral',kill:'murder',break:'hostile',take:'theft',drop:
 const NOTE={hit:'hit',break:'smashed',throw:'threw something at',burn:'set fire to',explode:'tried to blow up',insult:'insulted',scare:'threatened',kiss:'kissed',take:'stole',pet:'petted',kill:'killed'};
 const PAST={kill:'killed',extinguish:'put out',break:'smashed',take:'took',drop:'dropped',give:'gave a gift to',throw:'threw',hit:'hit',burn:'set fire to',explode:'tried to blow up',scare:'threatened',insult:'insulted',compliment:'complimented',talk:'talked to',kiss:'kissed',pet:'petted',drink:'drank from',eat:'tried to eat',sit:'sat on',hide:'hid behind',smell:'sniffed',dance:'danced for'};
 const ev=s=>EV.push(s); // plain facts about what just happened; this, not the raw log, is what Llama reads
+const BACKSTORY=/\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten|twenty|thirty|forty|fifty|many|several|few|countless)\s+(years?|decades?)\b|\bnigh on\b|\bI(?:'m| am) (?:dead|a ghost|a corpse)\b|\bmy (father|mother|dad|mum|mom|wife|husband|son|daughter|grandfather|grandmother|brother|sister)\b/i;
+function cleanReply(s){const parts=s.match(/[^.!?]+[.!?]+["”']?\s*|[^.!?]+$/g)||[s],keep=parts.filter(x=>!BACKSTORY.test(x));let r=(keep.length?keep.join(''):s).trim();if((r.match(/"/g)||[]).length%2)r=(/^\s*"/.test(s)&&!/^"/.test(r))?'"'+r:r+'"';return r} // the 1B model invents histories; sentences that claim one are dropped, because the game is the source of truth
 function trimSentence(s){s=s.trim();if(/[.!?]["”']?$/.test(s))return s;const m=[...s.matchAll(/[.!?]["”']?(?=\s|$)/g)].pop();return m&&m.index+m[0].length>=12?s.slice(0,m.index+m[0].length):s.replace(/[,;:\s]+$/,'')+'…'}
 const TONE={furious:'furious and ready to fight',angry:'angry and hostile',hate:'cold and hateful',wary:'wary and unfriendly',fond:'warm and fond',friendly:'friendly, in a gruff way',neutral:'grumpy and neutral'};
 
 let hp,bag,S,last,pending,mod,brain,quote='',NPCS,facts=[],talkTo,EV=[],IMP={},pend=[];
 const nm=n=>E[n].nm||'the '+n;
+const nmx=n=>{const s=stOf(n).map(x=>STATUS[x]).find(x=>x.name);return s?s.name(n):nm(n)}; // a status can rename its owner (a dead thing is named as a body)
 const cap=s=>s.charAt(0).toUpperCase()+s.slice(1);
 const clamp=(x,a,b)=>Math.min(b,Math.max(a,x));
 const npcs=()=>SCENE.filter(k=>E[k].npc).sort((a,b)=>E[a].ord-E[b].ord);
-const gone=k=>!!(S[k]&&S[k].dead); // the one place that says whether something is dead
-const speaker=()=>SCENE.find(k=>E[k].speaks&&!gone(k));
+// ---- statuses: data that says what a character CAN do right now. The engine asks capabilities (can) and traits (is), never "is it dead?".
+// can(k,c): sees (notices what happens, meters change), hears (social acts reach them), speak (can be a voice, answers talk),
+//   resists (hits back, objects to being handled), reacts (uses its canned reaction lines). On unless some active status sets it to 0.
+// is(k,t): body (handled as an object: carried, thrown, burned, desecration rules), gone (no longer counted among those in the room). On if any active status sets it.
+// text: label (meters line), name(k), look (default look line), became (event word), again (reply to doing it twice), unmoved (reply to being handed a gift)
+const STATUS={dead:{sees:0,hears:0,speak:0,resists:0,reacts:0,body:1,gone:1,label:'dead',name:k=>E[k].nm?E[k].nm+'’s body':'the dead '+k,look:'lies dead',became:'died',again:'is already dead. You monster.',unmoved:'is past caring'}};
+const DEATH='dead'; // the status the verb "kill" sets
+const stOf=k=>Object.keys((S[k]&&S[k].st)||{});
+const setSt=(k,s)=>{(S[k].st=S[k].st||{})[s]=1};
+const can=(k,c)=>stOf(k).every(s=>STATUS[s][c]!==0);
+const is=(k,t)=>stOf(k).some(s=>STATUS[s][t]);
+const speaker=()=>SCENE.find(k=>E[k].speaks&&can(k,'speak'));
 // Who speaks this turn (nobody is a valid answer: plain narration). Addressed first, else whoever was provoked most, if enough.
 const CHAT_AT=15;
-const voice=()=>{if(talkTo&&!gone(talkTo))return talkTo;let best=null,bi=0;for(const k of SCENE){if(!E[k].speaks||gone(k))continue;const i=(IMP[k]||0)*(E[k].talkative||1);if(i>=CHAT_AT&&(i>bi+.01||(Math.abs(i-bi)<=.01&&E[k].ord<E[best].ord))){best=k;bi=i}}return best};
+const voice=()=>{if(talkTo&&can(talkTo,'speak'))return talkTo;let best=null,bi=0;for(const k of SCENE){if(!E[k].speaks||!can(k,'speak'))continue;const i=(IMP[k]||0)*(E[k].talkative||1);if(i>=CHAT_AT&&(i>bi+.01||(Math.abs(i-bi)<=.01&&E[k].ord<E[best].ord))){best=k;bi=i}}return best};
 const joinList=l=>l.length>1?l.slice(0,-1).join(', ')+' and '+l[l.length-1]:l[0]||'nobody';
 const introList=()=>joinList(SCENE.map(k=>E[k].intro));
-const roomNow=()=>joinList(SCENE.filter(k=>!gone(k)).map(k=>E[k].intro));
-const deadNow=()=>SCENE.filter(gone).map(nm);
+const roomNow=()=>joinList(SCENE.filter(k=>!is(k,'gone')).map(k=>E[k].intro));
 // everything Llama is told, built from game state only. The model never sees numbers, only the conclusion.
 function buildPrompt(said,happened,k){
- const B=NPCS[k],D=E[k],notes=B.mem.slice(-3).map(m=>m.t+(m.n>1?` (${m.n} times)`:'')).join(' '),dead=deadNow();
- return `You voice ${D.nm}, ${D.desc}. In the room: ${roomNow()}.${dead.length?' Dead: '+dead.join(', ')+'.':''} ${D.nm}'s mood right now: ${mood(k)}.${notes?' Remembers: '+notes:''}\nThe game already decided what happens. Use only the facts given; invent no events, creatures or items.\nPlayer: ${said}\nWhat happened: ${happened.trim()||'Nothing physical, the player only talks.'}\nReply with ${D.nm}'s spoken answer only, one or two short sentences, in that mood.`}
-function say(t,c){const p=document.createElement('p');p.textContent=cap(t);if(c)p.className=c;$('log').append(p);$('log').scrollTop=1e9}
+ const B=NPCS[k],D=E[k],notes=B.mem.slice(-3).map(m=>m.t+(m.n>1?` (${m.n} times)`:'')).join(' ');
+ return `You voice ${D.nm}, ${D.desc}. ${D.nm} ${D.style||'speaks plainly in short sentences'}.${D.bio?' '+D.bio:''} In the room: ${roomNow()}. ${D.nm}'s mood right now: ${mood(k)}.${notes?' Remembers: '+notes:''}\nThe game already decided what happens. Use only the facts given; invent no events, items, family, years or backstory.\nPlayer: ${said}\nWhat happened: ${happened.trim()||'Nothing physical, the player only talks.'}\nReply with ${D.nm}'s spoken answer only, one or two short sentences, in that mood.`}
+function say(t,c){const p=document.createElement('p');p.textContent=cap(t);if(c)p.className=c;$('log').append(p);$('log').scrollTop=1e9;return p}
 function reset(){hp=10;bag=[];last=pending=null;S={};NPCS={};for(const k of SCENE){S[k]={...(E[k].init||{})};if(E[k].npc)NPCS[k]={aff:0,ang:0,flags:{},mem:[],rep:{}}}
  $('log').innerHTML='';say(cap(introList())+'. Behave. (You won’t.)');stats()}
 function mood(k){const P=NPCS[k],T={...TONE,...E[k].tone};return P.ang>=60?T.furious:P.ang>=30?T.angry:P.aff<=-50?T.hate:P.aff<=-15?T.wary:P.aff>=50?T.fond:P.aff>=15?T.friendly:T.neutral}
-function dbg(){return npcs().map(k=>{if(gone(k))return `${cap(E[k].nm||k)}: dead`;const P=NPCS[k],f=Object.keys(P.flags);return `${cap(E[k].nm||k)}: aff ${Math.round(P.aff)}, ang ${Math.round(P.ang)}${f.length?' ['+f.join(',')+']':''}`}).join(' | ')}
-function stats(){$('stats').textContent=`HP ${Math.max(hp,0)}. ${npcs().filter(k=>E[k].speaks&&!gone(k)).map(k=>`${nm(k)} is ${mood(k)}.`).join(' ')} Bag: ${bag.join(', ')||'empty'}.`;$('dbg').textContent=dbg()}
+function dbg(){return npcs().map(k=>{if(is(k,'gone'))return `${cap(E[k].nm||k)}: ${stOf(k).map(s=>STATUS[s].label||s).join(', ')}`;const P=NPCS[k],f=[...Object.keys(P.flags),...stOf(k)];return `${cap(E[k].nm||k)}: aff ${Math.round(P.aff)}, ang ${Math.round(P.ang)}${f.length?' ['+f.join(',')+']':''}`}).join(' | ')}
+function stats(){$('stats').textContent=`HP ${Math.max(hp,0)}. ${npcs().filter(k=>E[k].speaks&&can(k,'speak')).map(k=>`${nm(k)} is ${mood(k)}.`).join(' ')} Bag: ${bag.join(', ')||'empty'}.`;$('dbg').textContent=dbg()}
 function hurt(n){hp-=n;say(`You take ${n} damage.`)}
 // spoken lines: printed normally, but in chatty mode Llama does the talking, so they become hidden facts for it
 const quip=(canned,fact,who)=>{if(window.narrate)pend.push({canned,fact,who});else say(canned)}; // chatty mode holds spoken lines until we know who (if anyone) Llama voices
@@ -107,14 +119,17 @@ function effects(v,n,t){
  const tgt=(v==='throw'||v==='give')&&t?t:n,X=E[tgt];let c=CAT[v];
  if(v==='drink')return E[n].alive&&t&&E[t].owner?[{who:E[t].owner,cat:'rude',m:.3,subj:t}]:[];
  if(X.as&&X.as[v])c=X.as[v];
+ const corpseAct=is(tgt,'body')&&X.alive&&v!=='kill'; // doing something to a body (the killing blow itself is still murder): nobody is killing it any more, but onlookers mind
+ if(corpseAct){if(c==='hostile'||c==='murder')c='rude';else if(c==='theft'||c==='kind')c='creepy'}
+ if(v==='give'&&is(n,'body')&&E[n].alive)c='creepy'; // handing someone a body
  const out=[];
  if(X.npc)out.push({who:tgt,cat:c,m:1,direct:true,subj:tgt});
  else if(X.owner&&(c==='hostile'||c==='theft'))out.push({who:X.owner,cat:c,m:c==='theft'?1:.5,subj:tgt}); // property damage
- if(['hostile','theft','rude','murder'].includes(c)&&(X.npc||c==='theft'))for(const w of SCENE)if(E[w].witness&&w!==tgt&&!out.some(o=>o.who===w))out.push({who:w,cat:c,m:c==='murder'?1:.3,subj:tgt}); // anyone watching
+ if((['hostile','theft','rude','murder'].includes(c)&&(X.npc||c==='theft'))||(corpseAct&&c!=='neutral'))for(const w of SCENE)if(E[w].witness&&w!==tgt&&!out.some(o=>o.who===w))out.push({who:w,cat:c,m:c==='murder'?1:.3,subj:tgt}); // anyone watching
  return out}
 function note(P,v,s){if(!NOTE[v])return;const t=`The player ${NOTE[v]} ${nm(s)}.`;const L=P.mem[P.mem.length-1];if(L&&L.t===t)L.n++;else{P.mem.push({t,n:1});if(P.mem.length>5)P.mem.shift()}}
 function apply(e,v){
- if(!S[e.who]||gone(e.who))return; // not in this scene, or dead
+ if(!S[e.who]||!can(e.who,'sees'))return; // not in this scene, or cannot notice anything
  if(mod==='secret'&&Math.random()<.5)return say('Nobody noticed. Suspiciously competent.');
  const P=NPCS[e.who],D=E[e.who];let [da,dg]=WEIGHTS[e.cat],m=e.m;
  if(mod==='soft'&&e.cat==='hostile')m*=.2;
@@ -132,37 +147,37 @@ function apply(e,v){
  if(v==='take'&&e.cat==='theft')P.flags.thief=1;
  if(e.cat==='murder')P.flags.killer=1;
  if(Math.abs(da)>=3||dg>=15)note(P,v,e.subj);
- if(dg>=5){if(P.ang>=D.lash.at){say(D.lash.text);if(D.lash.dmg){ev(cap(nm(e.who))+' hit the player.');hurt(D.lash.dmg)}P.ang-=20}else say(D.twitch)}}
+ if(dg>=5){if(P.ang>=D.lash.at){say(D.lash.text);if(D.lash.dmg){ev(cap(nm(e.who))+' hit the player.');hurt(D.lash.dmg)}P.ang-=20}else say(D.twitch,'tw')}}
 function rel(v,n,t){for(const e of effects(v,n,t))apply(e,v)}
 
 function act(v,n,t){
- const o=S[n],x=E[n],live=x.alive,N=nm(n),R=()=>rel(v,n,t),rx=x.react||{},r=rx[v]||(v==='break'&&rx.hit)||{},sp=q=>q.f?quip(q.t,q.f,n):q.q?quip(q.t,null,n):say(q.t);
- if(gone(n)&&v!=='look')return say(`${N} is dead. Let it rest.`);
- {const to=(v==='give'||v==='throw')&&t?t:n;if(E[to].speaks&&!talkTo&&(v==='talk'||CAT[v]!=='neutral'))talkTo=to} // who you addressed or acted on; quiet actions (smell, sit) do not make anyone speak
- if(v!=='look')ev(v==='give'&&t?`The player gave ${N} to ${nm(t)}.`:v==='throw'&&t?`The player threw ${N} at ${nm(t)}.`:`The player ${PAST[v]||'did something to'} ${N}.`);
+ const o=S[n],x=E[n],body=is(n,'body'),live=x.alive&&can(n,'resists'),N=nmx(n),R=()=>rel(v,n,t),rx=can(n,'reacts')?(x.react||{}):{},r=rx[v]||(v==='break'&&rx.hit)||{},sp=q=>q.f?quip(q.t,q.f,n):q.q?quip(q.t,null,n):say(q.t);
+ if((!can(n,'speak')&&v==='talk')||(!can(n,'hears')&&['scare','insult','compliment'].includes(v)))return say(`${cap(N)} does not answer.`);
+ {const to=(v==='give'||v==='throw')&&t?t:n;if(E[to].speaks&&can(to,'speak')&&!talkTo&&(v==='talk'||CAT[v]!=='neutral'))talkTo=to} // who you addressed or acted on; quiet actions (smell, sit) do not make anyone speak
+ if(v!=='look')ev(v==='give'&&t?`The player gave ${N} to ${nmx(t)}.`:v==='throw'&&t?`The player threw ${N} at ${nmx(t)}.`:`The player ${PAST[v]||'did something to'} ${N}.`);
  if(o.broken&&!['look','take','throw'].includes(v))return say(`The ${n} is in pieces. Your handiwork.`);
  switch(v){
- case 'look':if(o.dead)return say(x.dead||`${cap(N)} lies dead.`);return say((typeof x.look==='function'?x.look(o):x.look)+(o.burnt?' Charred.':'')+(o.broken?' Broken.':''));
- case 'take':if(live){say(`${N} strongly objects.`);return hurt(1)}if(x.heavy)return say(x.heavy);if(bag.includes(n))return say('Already yours, klepto.');bag.push(n);say(`You pocket ${N}.`);return R();
+ case 'look':{const s=stOf(n).find(s=>STATUS[s].look);if(s)return say((x.looks&&x.looks[s])||`${cap(nm(n))} ${STATUS[s].look}.`)}return say((typeof x.look==='function'?x.look(o):x.look)+(o.burnt?' Charred.':'')+(o.broken?' Broken.':''));
+ case 'take':if(live){say(`${N} strongly objects.`);return hurt(1)}if(x.heavy||(body&&x.npc&&!x.small))return say(x.heavy||`${cap(N)} is too heavy to carry.`);if(bag.includes(n))return say('Already yours, klepto.');bag.push(n);say(`You pocket ${N}.`);return R();
  case 'drop':if(!bag.includes(n))return say(`You aren’t holding ${N}.`);bag=bag.filter(y=>y!==n);return say(`You drop ${N}.`);
- case 'give':if(!t)return say(`Give ${N} to whom?`);if(live)return say('You cannot hand out living things.');if(E[t].gift){bag=bag.filter(y=>y!==n);say(E[t].gift.replace('{i}',n));return R()}return say(`${nm(t)} does not care about your gift.`);
- case 'throw':if(live){say(`Throwing ${N} goes badly.`);hurt(2);return R()}bag=bag.filter(y=>y!==n);say(`You hurl ${N}${t?' at '+nm(t):''}.`);if(x.breaks!==false)o.broken=1;if(t&&E[t].dodge){say(E[t].dodge[0]);hurt(E[t].dodge[1])}return R();
- case 'kill':if(!live)return say(`You cannot kill ${N}. It was never alive.`);{const k=r.t?r:{t:`${N} falls over, dead.`,dies:1};if(k.dies){o.dead=1;ev(cap(N)+' died.')}say(k.t);if(k.d)hurt(k.d);return R()}
- case 'hit':case 'break':if(mod==='soft'){say(`You gently tap ${N}. Thrilling.`);return R()}if(live){if(r.t){say(r.t);if(r.d)hurt(r.d)}else{say(`${N} hits back.`);hurt(2)}return R()}o.broken=1;say(`${N} breaks.`);return R();
- case 'burn':if(live){say(`${N} smacks the flame away.`);return R()}if(!SCENE.some(k=>S[k].lit))return say('Your fire source is out.');if(!x.flammable)return say(`${N} won’t burn.`);o.burnt=1;say(x.flammable);return R();
+ case 'give':if(!t)return say(`Give ${N} to whom?`);if(!can(t,'sees'))return say(`${cap(nmx(t))} ${stOf(t).map(s=>STATUS[s].unmoved).find(Boolean)||'does not notice'}.`);if(live)return say('You cannot hand out living things.');if(body){say(`You hand ${N} to ${nm(t)}. ${cap(nm(t))} stares at you.`);return R()}if(E[t].gift){bag=bag.filter(y=>y!==n);say(E[t].gift.replace('{i}',n));return R()}return say(`${nm(t)} does not care about your gift.`);
+ case 'throw':if(live){say(`Throwing ${N} goes badly.`);hurt(2);return R()}bag=bag.filter(y=>y!==n);say(`You hurl ${N}${t?' at '+nmx(t):''}.`);if(x.breaks!==false&&!x.alive)o.broken=1;if(t&&E[t].dodge){say(E[t].dodge[0]);hurt(E[t].dodge[1])}return R();
+ case 'kill':if(!x.alive)return say(`You cannot kill ${N}. It was never alive.`);{const a=stOf(n).find(s=>STATUS[s].again);if(a)return say(`${cap(N)} ${STATUS[a].again}`)}{const k=r.t?r:{t:`${N} falls over, dead.`,dies:1};if(k.dies){setSt(n,DEATH);ev(cap(N)+' '+STATUS[DEATH].became+'.')}say(k.t);if(k.d)hurt(k.d);return R()}
+ case 'hit':case 'break':if(mod==='soft'){say(`You gently tap ${N}. Thrilling.`);return R()}if(live){if(r.t){say(r.t);if(r.d)hurt(r.d)}else{say(`${N} hits back.`);hurt(2)}return R()}if(body){say(`You batter ${N}. It makes no objection.`);return R()}o.broken=1;say(`${N} breaks.`);return R();
+ case 'burn':if(live){say(`${N} smacks the flame away.`);return R()}if(!SCENE.some(k=>S[k].lit))return say('Your fire source is out.');if(!x.flammable&&!body){const p=say(`${N} won’t burn.`);p.dataset.wb=N;return}o.burnt=1;say(body?`${cap(N)} burns. The smell is awful.`:x.flammable);return R();
  case 'extinguish':if(x.lightable){o.lit=0;return say(x.lightable)}if(o.burnt)return say('You stamp out the smoulder.');return say('It is not on fire.');
  case 'explode':return say(`No explosives. You glare at ${N}. It survives.`);
  case 'scare':if(r.t){sp(r);return R()}return say(`${N} is not the nervous type.`);
  case 'insult':if(r.t){sp(r);return R()}return say(`${N} takes it well.`);
  case 'compliment':if(r.t){sp(r);return R()}return say(`${N} is flattered, presumably.`);
  case 'talk':{const tl=x.talk&&x.talk(NPCS[n],quote);if(tl)return quip(tl[0],tl[1],n);return say(r.t||`You chat with ${N}. Concerning.`)}
- case 'kiss':if(r.t){sp(r);if(r.d)hurt(r.d);return R()}return say(`You kiss ${N}. Everyone saw.`);
- case 'pet':if(r.t){if(mod==='soft'&&r.soft)return say(r.soft);sp(r);return R()}return say(`You cuddle ${N}. Get help with that.`);
+ case 'kiss':if(r.t){sp(r);if(r.d)hurt(r.d);return R()}say(`You kiss ${N}. Everyone saw.`);if(body)R();return;
+ case 'pet':if(r.t){if(mod==='soft'&&r.soft)return say(r.soft);sp(r);return R()}say(`You cuddle ${N}. Get help with that.`);if(body)R();return;
  case 'drink':if(live&&r.t&&t&&E[t].drinkable){say(r.t);S[t].empty=1;return R()}if(!x.drinkable)return say(`You cannot drink ${N}.`);if(o.empty)return say('Empty.');o.empty=1;hp=Math.min(10,hp+2);return say('You chug the ale. Up to 2 HP back.');
- case 'eat':if(live){say(`${N} is not food.`);return hurt(1)}return say(`You taste ${N}. Regret.`);
+ case 'eat':if(live){say(`${N} is not food.`);return hurt(1)}if(body){say(`You take a bite of ${N}. Absolutely not.`);return R()}return say(`You taste ${N}. Regret.`);
  case 'sit':if(x.sittable)return say(x.sittable);return say(`Do not sit on ${N}.`);
  case 'hide':return say(`You hide behind ${N}. Your butt is visible.`);
- case 'smell':return say(r.t||`${N} smells like a tavern.`);
+ case 'smell':return say(r.t||(body?`${cap(N)} smells like death.`:`${N} smells like a tavern.`));
  case 'dance':return say(`You perform for ${N}. No applause.`)}
 }
 function parse(c){
@@ -202,6 +217,8 @@ async function go(){
   const parts=[];for(const p of t.split(/\bthen\b|\bwhile\b|[.;!]/))for(const [i,q] of p.split(/\band\b/).entries()){if(junk(q))continue;if(i&&!keyword(q)&&parts.length)parts[parts.length-1]+=' and '+q;else parts.push(q)}
   for(const p of parts){if(hp<=0)break;await clause(p)}}
  if(hp<=0)say('You black out. Type restart.');
+ {const seen=new Set(),wb=[];for(const p of [...$('log').children].slice(before+1)){if(p.className==='tw'){if(seen.has(p.textContent))p.remove();else seen.add(p.textContent)}else if(p.dataset.wb)wb.push(p)} // say each reaction once per turn, merge "X won't burn" lines
+  if(wb.length>1){wb[0].textContent=cap(joinList(wb.map(p=>p.dataset.wb))+' won’t burn.');wb.slice(1).forEach(p=>p.remove())}}
  for(const P of Object.values(NPCS))P.ang=Math.max(0,P.ang-5); // moods cool off, grudges (affection, flags) do not
  stats();
  if(!window.narrate)return;
@@ -220,7 +237,7 @@ try{
  const vec=async t=>(await embed(t,{pooling:'mean',normalize:true})).data;
  const bank=[];for(const [k,[,ex]] of Object.entries(A))for(const e of [k,...ex])bank.push([k,await vec(e)]);
  brain=async c=>{const q=await vec(c);let best=['',0];for(const [k,v] of bank){const s=v.reduce((a,x,i)=>a+x*q[i],0);if(s>best[1])best=[k,s]}return best};
- $('status').textContent='Brain ready. (v14)';
+ $('status').textContent='Brain ready. (v16)';
 }catch(e){$('status').textContent='Brain failed, keywords only: '+e.message}
 </script><script type="module">
 const btn=document.getElementById('chat'),log=document.getElementById('log'),ld=document.getElementById('ld'),bar=document.getElementById('ldbar'),ldt=document.getElementById('ldt');
@@ -244,9 +261,9 @@ async function start(auto){
    try{
     // the code decides the mood and what he remembers; the model only voices it
     const D=E[k],prompt=buildPrompt(said,happened,k);
-    const stream=await llm.chat.completions.create({messages:[{role:'user',content:prompt}],max_tokens:60,temperature:0.8,stream:true});
+    const stream=await llm.chat.completions.create({messages:[{role:'user',content:prompt}],max_tokens:60,temperature:0.5,stream:true});
     let out='';for await(const c of stream){clearInterval(tick);out+=c.choices[0]?.delta?.content||'';p.textContent=D.nm+': '+out;log.scrollTop=1e9}
-    p.textContent=D.nm+': '+trimSentence(out);
+    p.textContent=D.nm+': '+trimSentence(cleanReply(out));
    }catch(e){clearInterval(tick);p.textContent='Llama choked: '+e.message}
    window.busy=false;
   };
