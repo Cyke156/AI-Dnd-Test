@@ -3,7 +3,7 @@
 body{background:#fff;color:#000;font:17px/1.5 Georgia,serif;display:flex;flex-direction:column;max-width:40rem;margin:auto;padding:0 12px}
 h1{font-size:1.4rem;margin:12px 0 0}#stats{border-block:3px double #000;padding:4px 0}#log{flex:1;overflow-y:auto;min-height:0}.you{font-weight:bold}
 #chips,#bar{display:flex;flex-wrap:wrap;gap:6px;padding:4px 0}button,input{font:inherit;color:#000;background:#fff;border:2px solid #000;padding:6px 10px}input{flex:1;min-width:0}
-</style></head><body><h1>The One-Room Tavern</h1><div id="status">Loading brain…</div><div id="stats"></div><div id="log"></div><div id="chips"></div>
+</style></head><body><h1>The One-Room Tavern</h1><div id="status">Loading brain…</div><button id="chat">Turn on chatty mode (Gemma, big download)</button><div id="stats"></div><div id="log"></div><div id="chips"></div>
 <div id="bar"><input id="in" placeholder="What do you do?" autocomplete="off"><button id="go">Do it</button></div>
 <script>
 const $=id=>document.getElementById(id);
@@ -17,9 +17,9 @@ throw:['throw|toss|yeet|hurl|chuck',['fling it across the room']],
 hit:['hit|punch|kick|slap|attack|stab',['beat him up']],
 burn:['burn|ignite|torch|set (\\w+ )*on fire',['cook it with flames']],
 explode:['explode|explosion|detonate',['blow it up with a bomb']],
-scare:['scare|frighten|spook|startle|threaten',['make it afraid','shout boo']],
+scare:['scare|frighten|spook|startle|threaten|glare|stare',['make it afraid','shout boo']],
 insult:['insult|mock|curse|roast',['call him ugly','say something rude']],
-compliment:['compliment|praise|flatter',['say something nice']],
+compliment:['compliment|praise|flatter|confess|flirt',['say something nice']],
 talk:['talk|ask|say|greet|chat|hello|hi',['have a conversation']],
 kiss:['kiss|smooch',['press my lips on it']],
 pet:['pet|pat|stroke|hug|cuddle',['scratch behind its ears','embrace it']],
@@ -31,8 +31,8 @@ smell:['smell|sniff',['use my nose']],
 dance:['dance|sing',['perform for everyone']],
 look:['look|examine|inspect|check|observe',['what is around me']]};
 const names={chair:'chair',mug:'mug|ale|drink',candle:'candle|flame',cat:'cat|kitty',barkeep:'barkeep|brom|bartender|keeper'};
-let hp,anger,bag,S,last,pending,mod,brain;
-function say(t,c){const p=document.createElement('p');p.textContent=t;if(c)p.className=c;$('log').append(p);$('log').scrollTop=1e9}
+let hp,anger,bag,S,last,pending,mod,brain,quote='';
+function say(t,c){const p=document.createElement('p');p.textContent=t.charAt(0).toUpperCase()+t.slice(1);if(c)p.className=c;$('log').append(p);$('log').scrollTop=1e9}
 function reset(){hp=10;anger=0;bag=[];last=pending=null;S={chair:{},mug:{},candle:{lit:1},cat:{},barkeep:{}};$('log').innerHTML='';say('A chair, a mug of ale, a lit candle, a cat and Brom the barkeep. Behave. (You won’t.)');stats()}
 function stats(){$('stats').textContent=`HP ${Math.max(hp,0)}. Brom’s anger ${anger}. Bag: ${bag.join(', ')||'empty'}.`}
 function hurt(n){hp-=n;say(`You take ${n} damage.`)}
@@ -54,7 +54,7 @@ function act(v,n,t){
  case 'scare':if(cat)return say('The cat puffs up and vanishes under the table, then returns to glare.');if(man){say('“Boo yourself,” says Brom.');return mad(1)}return say(`${N} is not the nervous type.`);
  case 'insult':if(man)return mad(2);return say(cat?'The cat has heard worse from better.':`${N} takes it well.`);
  case 'compliment':if(man){anger=Math.max(0,anger-1);return say('Brom blushes, somehow.')}return say(cat?'The cat agrees with you.':`${N} is flattered, presumably.`);
- case 'talk':return say(man?(anger?'“Touch one more thing.”':'“Break it, you buy it.”'):cat?'“Mrrp.”':`You chat with ${N}. Concerning.`);
+ case 'talk':if(man&&/buy|sell|menu|price|order/.test(quote||''))return say('“Ale. That’s the whole menu. Three coppers, and you owe me for the damage.”');return say(man?(anger?'“Touch one more thing.”':'“Break it, you buy it.”'):cat?'“Mrrp.”':`You chat with ${N}. Concerning.`);
  case 'kiss':if(man){say('“That costs extra.”');return mad(1)}if(cat){say('The cat allows one second, then claws.');return hurt(1)}return say(`You kiss ${N}. Everyone saw.`);
  case 'pet':if(man){say(mod==='soft'?'Brom permits it, deeply confused.':'Brom removes your arm.');return mod==='soft'?0:mad(1)}return say(cat?'The cat purrs. Something likes you.':`You cuddle ${N}. Get help with that.`);
  case 'drink':if(cat&&t==='mug'){say('The cat knocks the mug over.');S.mug.empty=1;return mad(1)}if(n!=='mug')return say(`You cannot drink ${N}.`);if(o.empty)return say('Empty.');o.empty=1;hp=Math.min(10,hp+2);return say('You chug the ale. Up to 2 HP back.');
@@ -67,7 +67,7 @@ function act(v,n,t){
 function parse(c){
  const found=[];for(const m of c.matchAll(/[a-z]+/g))for(const k in names)if(new RegExp(`^(${names[k]})s?$`).test(m[0])&&!found.includes(k))found.push(k);
  return found}
-const keyword=c=>Object.keys(A).find(k=>new RegExp(`\\b(${A[k][0]})(s|ing)?\\b`).test(c));
+const keyword=c=>Object.keys(A).find(k=>new RegExp(`\\b(${A[k][0]})(s|ing|ting|ping|bing)?\\b`).test(c));
 async function clause(c){
  if(/\b(don'?t|do not|never)\b/.test(c))return say('You bravely do not do that.');
  mod=/gently|softly|carefully/.test(c)?'soft':/violently|angrily|hard\b/.test(c)?'rough':/secretly|quietly|sneakily/.test(c)?'secret':'';
@@ -76,26 +76,30 @@ async function clause(c){
  if(!v)return say('No idea what that means. Nothing happened.');
  run(v,c)}
 function run(v,c){
+ if(last)c=c.replace(/\b(him|her|it)\b/g,last);
  let n=parse(c);
  if(/everything|everywhere|everyone|\ball\b/.test(c))n=Object.keys(names);
- if(!n.length&&/\b(it|him|her)\b/.test(c)&&last)n=[last];
  if(!n.length&&v==='drink')n=['mug'];
  if(!n.length&&['look','dance','sit','hide'].includes(v))n=v==='look'?Object.keys(names):['chair'];
- if(!n.length)return say(`${v} what?`);
+ if(!n.length){const x=c.match(/\b(?:the|a|an) (\w+)/);return say(x?`There is no ${x[1]} here.`:`${v} what?`)}
  last=n[n.length-1];
  if(v==='give'||(v==='drink'&&n[0]==='cat')||(v==='throw'&&/ at | to /.test(c)&&n.length>1))return act(v,n[0],n[1]);
  for(const x of n){if(hp<=0)break;act(v,x)}}
 async function go(){
+ if(window.busy)return;
  const raw=$('in').value.trim();$('in').value='';if(!raw)return;
- let t=raw.toLowerCase().replace(/’/g,"'");
+ let t=raw.toLowerCase().replace(/’/g,"'").replace(/[“”]/g,'"');
+ quote=(t.match(/"([^"]*)"/)||[])[1]||'';t=t.replace(/"[^"]*"/g,' ');
  if(t==='restart')return reset();
+ const before=$('log').children.length;
  say('> '+raw,'you');
  if(hp<=0)return say('You are out cold. Type restart.');
  if(pending&&/^(yes|y|yeah)$/.test(t)){mod='';run(pending.g,pending.c);pending=null}
  else{pending=null;
   const parts=[];for(const p of t.split(/\bthen\b|\bwhile\b|[.;!]/))for(const [i,q] of p.split(/\band\b/).entries()){if(!q.trim())continue;if(i&&!keyword(q)&&parts.length)parts[parts.length-1]+=' and '+q;else parts.push(q)}
   for(const p of parts){if(hp<=0)break;await clause(p)}}
- if(hp<=0)say('You black out. Type restart.');stats()}
+ if(hp<=0)say('You black out. Type restart.');stats();
+ if(window.narrate)await narrate(raw,[...$('log').children].slice(before+1).map(p=>p.textContent).join(' '))}
 $('go').onclick=go;$('in').onkeydown=e=>{if(e.key==='Enter')go()};
 for(const c of ['look','scare the cat','sit and drink','compliment Brom','restart']){const b=document.createElement('button');b.textContent=c;b.onclick=()=>{$('in').value=c;go()};$('chips').append(b)}
 reset();
@@ -108,6 +112,31 @@ try{
  const vec=async t=>(await embed(t,{pooling:'mean',normalize:true})).data;
  const bank=[];for(const [k,[,ex]] of Object.entries(A))for(const e of [k,...ex])bank.push([k,await vec(e)]);
  brain=async c=>{const q=await vec(c);let best=['',0];for(const [k,v] of bank){const s=v.reduce((a,x,i)=>a+x*q[i],0);if(s>best[1])best=[k,s]}return best};
- $('status').textContent='Brain ready. (v2)';
+ $('status').textContent='Brain ready. (v4)';
 }catch(e){$('status').textContent='Brain failed, keywords only: '+e.message}
-</script></body></html>
+</script><script type="module">
+const btn=document.getElementById('chat'),log=document.getElementById('log');
+btn.onclick=async()=>{
+ btn.disabled=true;
+ try{
+  const gpu=navigator.gpu&&await navigator.gpu.requestAdapter();
+  if(!gpu)throw new Error('This browser has no WebGPU');
+  if(!gpu.features.has('shader-f16'))throw new Error('This GPU lacks shader-f16');
+  navigator.storage?.persist?.();
+  const {CreateMLCEngine}=await import('https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.85/+esm');
+  const llm=await CreateMLCEngine('gemma3-1b-it-q4f16_1-MLC',{initProgressCallback:p=>btn.textContent='Loading Gemma: '+Math.round(p.progress*100)+'%'});
+  btn.textContent='Chatty mode on';
+  window.narrate=async(said,happened)=>{
+   window.busy=true;
+   const p=document.createElement('p');p.style.fontStyle='italic';p.textContent='…';log.append(p);
+   try{
+    const prompt=`You voice Brom, a gruff, sarcastic barkeep in a small fantasy tavern with a chair, a mug, a candle and a cat. The game has already decided what happens; never change it or add items.\nPlayer: ${said}\nWhat happened: ${happened}\nReply with Brom's spoken answer only, one or two short sentences.`;
+    const stream=await llm.chat.completions.create({messages:[{role:'user',content:prompt}],max_tokens:60,temperature:0.8,stream:true});
+    let out='';for await(const c of stream){out+=c.choices[0]?.delta?.content||'';p.textContent='Brom: '+out;log.scrollTop=1e9}
+   }catch(e){p.textContent='Gemma choked: '+e.message}
+   window.busy=false;
+  };
+ }catch(e){btn.disabled=false;btn.textContent='Chatty mode failed: '+e.message+' (tap to retry)'}
+};
+</script>
+</body></html>
