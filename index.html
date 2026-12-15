@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>The One-Room Tavern</title>
+<meta name="claude:search" content="A tiny text adventure in a single tavern, played by typing actions. A rules-based gamemaster with no AI reacts to looking, taking, hitting, burning, talking, kissing, petting, drinking and throwing at targets. A DnD-style prototype.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{color-scheme:light;--ink:#000;--paper:#fff;--line:#000;--wash:#eee;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+*{box-sizing:inherit}
+html,body{height:100%;margin:0}
+body{background:var(--paper);color:var(--ink);font:17px/1.5 Georgia,serif;display:flex;flex-direction:column;max-width:40rem;margin:0 auto;padding:0 12px}
+h1{font-size:1.4rem;margin:12px 0 4px}
+#stats{border-block:3px double var(--line);padding:4px 0;font-size:.9rem}
+#log{flex:1;overflow-y:auto;min-height:0}
+.you{font-weight:bold}
+#chips{display:flex;flex-wrap:wrap;gap:6px;padding:6px 0}
+button,input{font:inherit;color:var(--ink);background:var(--paper);border:2px solid var(--line);padding:6px 10px}
+button:active{background:var(--wash)}
+#bar{display:flex;gap:6px;padding-bottom:10px}
+input{flex:1;min-width:0}
+</style>
+</head>
+<body>
+<h1>The One-Room Tavern</h1>
+<div id="status">Loading brain… first time needs internet.</div>
+<div id="stats"></div>
+<div id="log" aria-live="polite"></div>
+<div id="chips"></div>
+<div id="bar"><input id="in" aria-label="Your action" placeholder="What do you do?" autocomplete="off"><button id="go">Do it</button></div>
+<script>
+const acts={
+ look:['look','examine','inspect','check'],
+ take:['take','steal','grab','pocket','yoink','pick'],
+ hit:['hit','punch','kick','smash','break','attack','stab','slap'],
+ burn:['burn','ignite','torch','light','fire'],
+ talk:['talk','ask','say','greet','speak','flirt','chat'],
+ kiss:['kiss','smooch'],
+ throw:['throw','toss','yeet','hurl','chuck'],
+ pet:['pet','pat','stroke'],
+ drink:['drink','sip','chug'],
+ explode:['explode','detonate']};
+let hp,anger,bag,O,last;
+function reset(){
+ hp=10;anger=0;bag=[];last=null;
+ O={chair:{d:'A wobbly wooden chair.',flam:1,frag:1,own:1,heavy:1},
+ mug:{d:'A clay mug of suspicious ale.',frag:1,own:1,port:1},
+ candle:{d:'A candle, burning with main-character energy.',own:1,port:1},
+ cat:{d:'A fat tavern cat. It judges you.',alive:1,flam:0},
+ barkeep:{d:'Brom, the barkeep. Built like a fridge.',alive:1,heavy:1,names:['brom','keeper','bartender']}};
+ log.innerHTML='';
+ say('You enter a tavern. You see a chair, a mug, a candle, a cat and Brom the barkeep. Try not to ruin it.');
+}
+const $=id=>document.getElementById(id),log=$('log');
+function say(t,c){const p=document.createElement('p');p.textContent=t;if(c)p.className=c;log.appendChild(p);log.scrollTop=log.scrollHeight}
+function mad(n){
+ if(O.barkeep.gone)return;
+ anger+=n;
+ if(anger>=3){const dmg=2+Math.floor(Math.random()*4);hp-=dmg;say(`Brom snaps and clobbers you for ${dmg} damage.`)}
+ else say('Brom sees that. His eye twitches.');
+}
+const rules={
+ kiss(n){
+  if(n==='cat'){say('You kiss the cat. It allows this for one second, then claws your lip. 1 damage.');hp--;return}
+  if(n==='barkeep'){say('Brom stares into your soul. “That costs extra, and you can’t afford it.”');return mad(1)}
+  say(`You kiss the ${n}. Everyone saw. You will never recover socially.`)},
+ explode(n){say(`You have no explosives. You glare at the ${n} really hard. Nothing happens.`)},
+ drink(n,o,t){
+  if(n==='barkeep')return say('You cannot drink Brom. Nor make him. Nothing happens.');
+  if(n==='cat'){
+   if(O.mug.broken)return say('The mug is in pieces. No drinks for the cat.');
+   say('You shove the mug at the cat. It maintains eye contact and knocks it over. Brom has to mop.');return mad(1)}
+  if(n!=='mug')return say(`You cannot drink a ${n}. Nothing happens.`);
+  if(o.broken)return say('The mug is in pieces. Nothing to drink.');
+  if(o.empty)return say('The mug is empty.');
+  o.empty=1;hp=Math.min(10,hp+2);say('You chug the suspicious ale and somehow gain up to 2 HP.')},
+ pet(n){
+  if(n==='cat')return say('The cat purrs. Against all odds, something in here likes you.');
+  if(n==='barkeep'){say('You pat Brom on the head. Bold. Stupid, but bold.');return mad(1)}
+  say(`You lovingly stroke the ${n}. Seek help with your social life.`)},
+ throw(n,o,t){
+  if(n==='barkeep'){say('Throw Brom? With those noodle arms? 1 damage.');hp--;return mad(2)}
+  if(n==='cat'){say('The cat lands on its feet, then on your face. 2 damage.');hp-=2;return mad(2)}
+  bag=bag.filter(x=>x!==n);
+  if(t&&t!==n){
+   if(o.frag)o.broken=1;
+   say(`You hurl the ${n} at the ${t==='barkeep'?'barkeep':t}.${o.frag?' It breaks on impact.':''}`);
+   if(t==='barkeep')return mad(3);
+   if(t==='cat'){say('The cat dodges, then files its claws on your shin. 2 damage.');hp-=2;return mad(2)}
+   if(O[t].frag&&!O[t].broken){O[t].broken=1;say(`The ${t} shatters too.`)}
+   return mad(1)}
+  if(o.frag&&!o.broken){o.broken=1;say(`You hurl the ${n}. It explodes into pieces.`)}
+  else say(`You hurl the ${n}. It clatters across the floor.`);
+  mad(1)},
+ look:(n,o)=>say(o.d+(o.broken?' It is broken.':'')+(o.burnt?' It is charred.':'')),
+ take(n,o){
+  if(bag.includes(n))return say('You already have it, genius.');
+  if(o.alive){say(n==='cat'?'The cat scratches you. 1 damage.':'You try to pick up Brom. Your spine files a complaint. 1 damage.');hp--;return}
+  if(o.heavy)return say('Too bulky for your tiny pockets.');
+  bag.push(n);say(`You take the ${n}.`);if(o.own)mad(1)},
+ hit(n,o){
+  if(n==='cat'){say('The cat dodges and bites you. 2 damage.');hp-=2;return mad(2)}
+  if(n==='barkeep'){say('You punch the fridge. 1 damage.');hp--;return mad(3)}
+  if(o.frag&&!o.broken){o.broken=1;say(`The ${n} shatters.`);return mad(1)}
+  say('You smack it. Nothing new happens.')},
+ burn(n,o){
+  if(o.alive){say(n==='cat'?'The cat slaps the flame away. Absolutely not.':'Brom blows out your flame without blinking.');return mad(n==='cat'?1:2)}
+  if(!o.flam)return say(`The ${n} refuses to catch fire.`);
+  if(o.burnt)return say('It is already charcoal.');
+  o.burnt=1;say(`The ${n} goes up in flames. Smoke everywhere.`);mad(2)},
+ talk(n,o){
+  if(n==='cat')return say('“Mrrp,” says the cat, which means “loser.”');
+  if(n==='barkeep')return say(anger?'“Touch one more thing. I dare you.”':'“Welcome. Break it, you buy it.”');
+  say(`You chat with the ${n}. It has better things to do.`)}
+};
+function act(raw,guess){
+ const text=raw.trim();if(!text)return;
+ say('> '+text,'you');
+ if(hp<=0)return say('You are unconscious. Type restart.');
+ const w=text.toLowerCase().match(/[a-z]+/g)||[];
+ const verb=keyword(text)||guess;
+ const found=w.map(x=>Object.keys(O).find(k=>k===x||(O[k].names||[]).includes(x))).filter(Boolean);
+ const noun=found[0]||(w.some(x=>['it','him','her'].includes(x))?last:null);
+ if(noun)last=noun;
+ if(verb==='look'&&!noun)say('A chair, a mug, a candle, a cat and Brom.');
+ else if(!verb)say(`[Not understood, nothing happened.] I only know: ${Object.keys(acts).join(', ')}.`);
+ else if(!noun)say(`${verb} what? Use your words.`);
+ else rules[verb](noun,O[noun],found[1]);
+ if(hp<=0)say('You black out. Type restart, you menace.');
+ stats();
+}
+function stats(){$('stats').textContent=`HP ${Math.max(hp,0)}. Brom’s anger ${anger}. Bag: ${bag.join(', ')||'empty'}.`}
+function keyword(t){const w=t.toLowerCase().match(/[a-z]+/g)||[];return Object.keys(acts).find(a=>w.some(x=>acts[a].includes(x)))}
+let brain=null;
+async function go(){
+ const v=$('in').value;$('in').value='';
+ if(v.trim().toLowerCase()==='restart'){reset();stats();return}
+ let g;
+ if(brain&&v.trim()&&!keyword(v))g=await brain(v);
+ act(v,g);
+ if(g)say(`(Brain guessed: ${g})`);
+}
+$('go').onclick=go;
+$('in').onkeydown=e=>{if(e.key==='Enter')go()};
+['look','take mug','burn chair','talk to Brom','hit cat','restart'].forEach(c=>{const b=document.createElement('button');b.textContent=c;b.onclick=()=>{$('in').value=c;go()};$('chips').appendChild(b)});
+reset();stats();
+</script>
+<script type="module">
+const status=document.getElementById('status');
+try{
+ if('serviceWorker' in navigator){
+  await navigator.serviceWorker.register('sw.js');
+  if(!navigator.serviceWorker.controller)await new Promise(r=>navigator.serviceWorker.addEventListener('controllerchange',r,{once:true}));
+ }
+ const {pipeline}=await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.5');
+ const embed=await pipeline('feature-extraction','Xenova/all-MiniLM-L6-v2',{dtype:'q8',device:'wasm'});
+ const vec=async t=>(await embed(t,{pooling:'mean',normalize:true})).data;
+ const examples={look:['observe the room','what is around me'],take:['put it in my bag','keep it for myself'],hit:['destroy it','take it apart','beat it up'],burn:['set it on fire'],talk:['have a conversation'],kiss:['give it a smooch'],throw:['fling it across the room'],pet:['cuddle the animal','scratch behind its ears'],drink:['have some ale','swallow the liquid'],explode:['blow it up with a bomb']};
+ const bank=[];
+ for(const [verb,list] of Object.entries(examples))for(const t of list)bank.push([verb,await vec(t)]);
+ brain=async text=>{
+  const q=await vec(text);let best,top=0.35;
+  for(const [verb,v] of bank){const score=v.reduce((a,x,i)=>a+x*q[i],0);if(score>top){top=score;best=verb}}
+  return best;
+ };
+ status.textContent='Brain ready.';
+}catch(e){status.textContent='Brain failed, keyword rules only: '+e.message}
+</script>
+</body>
+</html>
