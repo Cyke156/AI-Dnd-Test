@@ -69,16 +69,21 @@ const names=Object.fromEntries(SCENE.map(k=>[k,E[k].al]));
 const WEIGHTS={kind:[2,-8],hostile:[-5,25],creepy:[-3,15],theft:[-4,15],rude:[-4,20],neutral:[0,0],murder:[-60,80]};
 const CAT={extinguish:'neutral',kill:'murder',break:'hostile',take:'theft',drop:'neutral',give:'kind',throw:'hostile',hit:'hostile',burn:'hostile',explode:'hostile',scare:'rude',insult:'rude',compliment:'kind',talk:'neutral',kiss:'creepy',pet:'kind',drink:'neutral',eat:'creepy',sit:'neutral',hide:'neutral',smell:'neutral',dance:'neutral',look:'neutral'};
 const NOTE={hit:'hit',break:'smashed',throw:'threw something at',burn:'set fire to',explode:'tried to blow up',insult:'insulted',scare:'threatened',kiss:'kissed',take:'stole',pet:'petted',kill:'killed'};
+const PAST={kill:'killed',extinguish:'put out',break:'smashed',take:'took',drop:'dropped',give:'gave a gift to',throw:'threw',hit:'hit',burn:'set fire to',explode:'tried to blow up',scare:'threatened',insult:'insulted',compliment:'complimented',talk:'talked to',kiss:'kissed',pet:'petted',drink:'drank from',eat:'tried to eat',sit:'sat on',hide:'hid behind',smell:'sniffed',dance:'danced for'};
+const ev=s=>EV.push(s); // plain facts about what just happened; this, not the raw log, is what Llama reads
+function trimSentence(s){s=s.trim();if(/[.!?]["”']?$/.test(s))return s;const m=[...s.matchAll(/[.!?]["”']?(?=\s|$)/g)].pop();return m&&m.index+m[0].length>=12?s.slice(0,m.index+m[0].length):s.replace(/[,;:\s]+$/,'')+'…'}
 const TONE={furious:'furious and ready to fight',angry:'angry and hostile',hate:'cold and hateful',wary:'wary and unfriendly',fond:'warm and fond',friendly:'friendly, in a gruff way',neutral:'grumpy and neutral'};
 
-let hp,bag,S,last,pending,mod,brain,quote='',NPCS,facts=[],talkTo;
+let hp,bag,S,last,pending,mod,brain,quote='',NPCS,facts=[],talkTo,EV=[],IMP={},pend=[];
 const nm=n=>E[n].nm||'the '+n;
 const cap=s=>s.charAt(0).toUpperCase()+s.slice(1);
 const clamp=(x,a,b)=>Math.min(b,Math.max(a,x));
 const npcs=()=>SCENE.filter(k=>E[k].npc).sort((a,b)=>E[a].ord-E[b].ord);
 const gone=k=>!!(S[k]&&S[k].dead); // the one place that says whether something is dead
 const speaker=()=>SCENE.find(k=>E[k].speaks&&!gone(k));
-const voice=()=>talkTo&&!gone(talkTo)?talkTo:speaker(); // who Llama voices: the one you acted on, unless they died
+// Who speaks this turn (nobody is a valid answer: plain narration). Addressed first, else whoever was provoked most, if enough.
+const CHAT_AT=15;
+const voice=()=>{if(talkTo&&!gone(talkTo))return talkTo;let best=null,bi=0;for(const k of SCENE){if(!E[k].speaks||gone(k))continue;const i=(IMP[k]||0)*(E[k].talkative||1);if(i>=CHAT_AT&&(i>bi+.01||(Math.abs(i-bi)<=.01&&E[k].ord<E[best].ord))){best=k;bi=i}}return best};
 const joinList=l=>l.length>1?l.slice(0,-1).join(', ')+' and '+l[l.length-1]:l[0]||'nobody';
 const introList=()=>joinList(SCENE.map(k=>E[k].intro));
 const roomNow=()=>joinList(SCENE.filter(k=>!gone(k)).map(k=>E[k].intro));
@@ -86,7 +91,7 @@ const deadNow=()=>SCENE.filter(gone).map(nm);
 // everything Llama is told, built from game state only. The model never sees numbers, only the conclusion.
 function buildPrompt(said,happened,k){
  const B=NPCS[k],D=E[k],notes=B.mem.slice(-3).map(m=>m.t+(m.n>1?` (${m.n} times)`:'')).join(' '),dead=deadNow();
- return `You voice ${D.nm}, ${D.desc}. In the room: ${roomNow()}.${dead.length?' Dead: '+dead.join(', ')+'.':''} ${D.nm}'s mood right now: ${mood(k)}.${notes?' Remembers: '+notes:''}\nThe game already decided what happens; never change it or add items.\nPlayer: ${said}\nWhat happened: ${happened.trim()||'Nothing physical, the player only talks.'}\nReply with ${D.nm}'s spoken answer only, one or two short sentences, in that mood.`}
+ return `You voice ${D.nm}, ${D.desc}. In the room: ${roomNow()}.${dead.length?' Dead: '+dead.join(', ')+'.':''} ${D.nm}'s mood right now: ${mood(k)}.${notes?' Remembers: '+notes:''}\nThe game already decided what happens. Use only the facts given; invent no events, creatures or items.\nPlayer: ${said}\nWhat happened: ${happened.trim()||'Nothing physical, the player only talks.'}\nReply with ${D.nm}'s spoken answer only, one or two short sentences, in that mood.`}
 function say(t,c){const p=document.createElement('p');p.textContent=cap(t);if(c)p.className=c;$('log').append(p);$('log').scrollTop=1e9}
 function reset(){hp=10;bag=[];last=pending=null;S={};NPCS={};for(const k of SCENE){S[k]={...(E[k].init||{})};if(E[k].npc)NPCS[k]={aff:0,ang:0,flags:{},mem:[],rep:{}}}
  $('log').innerHTML='';say(cap(introList())+'. Behave. (You won’t.)');stats()}
@@ -95,7 +100,7 @@ function dbg(){return npcs().map(k=>{if(gone(k))return `${cap(E[k].nm||k)}: dead
 function stats(){$('stats').textContent=`HP ${Math.max(hp,0)}. ${npcs().filter(k=>E[k].speaks&&!gone(k)).map(k=>`${nm(k)} is ${mood(k)}.`).join(' ')} Bag: ${bag.join(', ')||'empty'}.`;$('dbg').textContent=dbg()}
 function hurt(n){hp-=n;say(`You take ${n} damage.`)}
 // spoken lines: printed normally, but in chatty mode Llama does the talking, so they become hidden facts for it
-const quip=(canned,fact)=>{if(window.narrate){if(fact)facts.push(fact)}else say(canned)};
+const quip=(canned,fact,who)=>{if(window.narrate)pend.push({canned,fact,who});else say(canned)}; // chatty mode holds spoken lines until we know who (if anyone) Llama voices
 
 // who is affected by this action, in which category, how strongly
 function effects(v,n,t){
@@ -114,6 +119,7 @@ function apply(e,v){
  const P=NPCS[e.who],D=E[e.who];let [da,dg]=WEIGHTS[e.cat],m=e.m;
  if(mod==='soft'&&e.cat==='hostile')m*=.2;
  da*=m;dg*=m;
+ IMP[e.who]=(IMP[e.who]||0)+Math.abs(da)+Math.abs(dg); // how much this turn mattered to them, before their personal opinions
  const op=D.op&&D.op[e.cat];if(op!==undefined){da*=op;dg*=op}
  if(dg>0){dg*=D.temper;if(mod==='rough')dg*=1.5}
  const r=P.rep[v]||0,fade=1/(1+.5*r); // spamming the same nice thing pays less each time
@@ -126,13 +132,14 @@ function apply(e,v){
  if(v==='take'&&e.cat==='theft')P.flags.thief=1;
  if(e.cat==='murder')P.flags.killer=1;
  if(Math.abs(da)>=3||dg>=15)note(P,v,e.subj);
- if(dg>=5){if(P.ang>=D.lash.at){say(D.lash.text);if(D.lash.dmg)hurt(D.lash.dmg);P.ang-=20}else say(D.twitch)}}
+ if(dg>=5){if(P.ang>=D.lash.at){say(D.lash.text);if(D.lash.dmg){ev(cap(nm(e.who))+' hit the player.');hurt(D.lash.dmg)}P.ang-=20}else say(D.twitch)}}
 function rel(v,n,t){for(const e of effects(v,n,t))apply(e,v)}
 
 function act(v,n,t){
- const o=S[n],x=E[n],live=x.alive,N=nm(n),R=()=>rel(v,n,t),rx=x.react||{},r=rx[v]||(v==='break'&&rx.hit)||{},sp=q=>q.f?quip(q.t,q.f):q.q?quip(q.t):say(q.t);
+ const o=S[n],x=E[n],live=x.alive,N=nm(n),R=()=>rel(v,n,t),rx=x.react||{},r=rx[v]||(v==='break'&&rx.hit)||{},sp=q=>q.f?quip(q.t,q.f,n):q.q?quip(q.t,null,n):say(q.t);
  if(gone(n)&&v!=='look')return say(`${N} is dead. Let it rest.`);
- if(x.speaks&&v!=='look'&&!talkTo)talkTo=n; // first talker you act on is who Llama voices
+ {const to=(v==='give'||v==='throw')&&t?t:n;if(E[to].speaks&&!talkTo&&(v==='talk'||CAT[v]!=='neutral'))talkTo=to} // who you addressed or acted on; quiet actions (smell, sit) do not make anyone speak
+ if(v!=='look')ev(v==='give'&&t?`The player gave ${N} to ${nm(t)}.`:v==='throw'&&t?`The player threw ${N} at ${nm(t)}.`:`The player ${PAST[v]||'did something to'} ${N}.`);
  if(o.broken&&!['look','take','throw'].includes(v))return say(`The ${n} is in pieces. Your handiwork.`);
  switch(v){
  case 'look':if(o.dead)return say(x.dead||`${cap(N)} lies dead.`);return say((typeof x.look==='function'?x.look(o):x.look)+(o.burnt?' Charred.':'')+(o.broken?' Broken.':''));
@@ -140,7 +147,7 @@ function act(v,n,t){
  case 'drop':if(!bag.includes(n))return say(`You aren’t holding ${N}.`);bag=bag.filter(y=>y!==n);return say(`You drop ${N}.`);
  case 'give':if(!t)return say(`Give ${N} to whom?`);if(live)return say('You cannot hand out living things.');if(E[t].gift){bag=bag.filter(y=>y!==n);say(E[t].gift.replace('{i}',n));return R()}return say(`${nm(t)} does not care about your gift.`);
  case 'throw':if(live){say(`Throwing ${N} goes badly.`);hurt(2);return R()}bag=bag.filter(y=>y!==n);say(`You hurl ${N}${t?' at '+nm(t):''}.`);if(x.breaks!==false)o.broken=1;if(t&&E[t].dodge){say(E[t].dodge[0]);hurt(E[t].dodge[1])}return R();
- case 'kill':if(!live)return say(`You cannot kill ${N}. It was never alive.`);{const k=r.t?r:{t:`${N} falls over, dead.`,dies:1};if(k.dies)o.dead=1;say(k.t);if(k.d)hurt(k.d);return R()}
+ case 'kill':if(!live)return say(`You cannot kill ${N}. It was never alive.`);{const k=r.t?r:{t:`${N} falls over, dead.`,dies:1};if(k.dies){o.dead=1;ev(cap(N)+' died.')}say(k.t);if(k.d)hurt(k.d);return R()}
  case 'hit':case 'break':if(mod==='soft'){say(`You gently tap ${N}. Thrilling.`);return R()}if(live){if(r.t){say(r.t);if(r.d)hurt(r.d)}else{say(`${N} hits back.`);hurt(2)}return R()}o.broken=1;say(`${N} breaks.`);return R();
  case 'burn':if(live){say(`${N} smacks the flame away.`);return R()}if(!SCENE.some(k=>S[k].lit))return say('Your fire source is out.');if(!x.flammable)return say(`${N} won’t burn.`);o.burnt=1;say(x.flammable);return R();
  case 'extinguish':if(x.lightable){o.lit=0;return say(x.lightable)}if(o.burnt)return say('You stamp out the smoulder.');return say('It is not on fire.');
@@ -148,7 +155,7 @@ function act(v,n,t){
  case 'scare':if(r.t){sp(r);return R()}return say(`${N} is not the nervous type.`);
  case 'insult':if(r.t){sp(r);return R()}return say(`${N} takes it well.`);
  case 'compliment':if(r.t){sp(r);return R()}return say(`${N} is flattered, presumably.`);
- case 'talk':{const tl=x.talk&&x.talk(NPCS[n],quote);if(tl)return quip(tl[0],tl[1]);return say(r.t||`You chat with ${N}. Concerning.`)}
+ case 'talk':{const tl=x.talk&&x.talk(NPCS[n],quote);if(tl)return quip(tl[0],tl[1],n);return say(r.t||`You chat with ${N}. Concerning.`)}
  case 'kiss':if(r.t){sp(r);if(r.d)hurt(r.d);return R()}return say(`You kiss ${N}. Everyone saw.`);
  case 'pet':if(r.t){if(mod==='soft'&&r.soft)return say(r.soft);sp(r);return R()}return say(`You cuddle ${N}. Get help with that.`);
  case 'drink':if(live&&r.t&&t&&E[t].drinkable){say(r.t);S[t].empty=1;return R()}if(!x.drinkable)return say(`You cannot drink ${N}.`);if(o.empty)return say('Empty.');o.empty=1;hp=Math.min(10,hp+2);return say('You chug the ale. Up to 2 HP back.');
@@ -187,7 +194,7 @@ async function go(){
  let t=raw.toLowerCase().replace(/’/g,"'").replace(/[“”]/g,'"');
  quote=(t.match(/"([^"]*)"/)||[])[1]||'';t=t.replace(/"[^"]*"/g,' ');
  if(t==='restart')return reset();
- const before=$('log').children.length;facts=[];talkTo=null;
+ const before=$('log').children.length;facts=[];talkTo=null;EV=[];IMP={};pend=[];
  say('> '+raw,'you');
  if(hp<=0)return say('You are out cold. Type restart.');
  if(pending&&/^(yes|y|yeah)$/.test(t)){mod='';run(pending.g,pending.c);pending=null}
@@ -197,7 +204,9 @@ async function go(){
  if(hp<=0)say('You black out. Type restart.');
  for(const P of Object.values(NPCS))P.ang=Math.max(0,P.ang-5); // moods cool off, grudges (affection, flags) do not
  stats();
- if(window.narrate&&voice())await narrate(raw,[...$('log').children].slice(before+1).map(p=>p.textContent).join(' ')+' '+facts.join(' '),voice())}
+ if(!window.narrate)return;
+ const vk=voice();for(const p of pend){if(vk&&p.who===vk){if(p.fact)facts.push(p.fact)}else say(p.canned)} // the voiced one's lines become Llama's facts, everyone else's print as they are
+ if(vk)await narrate(raw,EV.slice(0,5).join(' ')+' '+facts.join(' '),vk)}
 $('go').onclick=go;$('in').onkeydown=e=>{if(e.key==='Enter')go()};
 $('dbgBtn').onclick=()=>{const d=$('dbg');d.hidden=!d.hidden;$('dbgBtn').textContent=d.hidden?'Show meters':'Hide meters'};
 for(const c of ['look','scare the cat','sit and drink','compliment Brom','restart']){const b=document.createElement('button');b.textContent=c;b.onclick=()=>{$('in').value=c;go()};$('chips').append(b)}
@@ -211,7 +220,7 @@ try{
  const vec=async t=>(await embed(t,{pooling:'mean',normalize:true})).data;
  const bank=[];for(const [k,[,ex]] of Object.entries(A))for(const e of [k,...ex])bank.push([k,await vec(e)]);
  brain=async c=>{const q=await vec(c);let best=['',0];for(const [k,v] of bank){const s=v.reduce((a,x,i)=>a+x*q[i],0);if(s>best[1])best=[k,s]}return best};
- $('status').textContent='Brain ready. (v13)';
+ $('status').textContent='Brain ready. (v14)';
 }catch(e){$('status').textContent='Brain failed, keywords only: '+e.message}
 </script><script type="module">
 const btn=document.getElementById('chat'),log=document.getElementById('log'),ld=document.getElementById('ld'),bar=document.getElementById('ldbar'),ldt=document.getElementById('ldt');
@@ -237,6 +246,7 @@ async function start(auto){
     const D=E[k],prompt=buildPrompt(said,happened,k);
     const stream=await llm.chat.completions.create({messages:[{role:'user',content:prompt}],max_tokens:60,temperature:0.8,stream:true});
     let out='';for await(const c of stream){clearInterval(tick);out+=c.choices[0]?.delta?.content||'';p.textContent=D.nm+': '+out;log.scrollTop=1e9}
+    p.textContent=D.nm+': '+trimSentence(out);
    }catch(e){clearInterval(tick);p.textContent='Llama choked: '+e.message}
    window.busy=false;
   };
