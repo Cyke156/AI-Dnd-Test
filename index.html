@@ -34,13 +34,14 @@ dance:['dance|sing',['perform for everyone']],
 look:['look|examine|inspect|check|observe',['what is around me']]};
 
 // ---- engine: entities are data. Tags and react tables decide behavior; nothing in the engine is named after a character ----
-// tags: alive, npc (has meters), speaks (can be Llama's voice), witness (reacts to crimes it sees), owner, heavy, flammable, sittable, drinkable, lightable, breaks:false
+// links: links:{id:kind} on any entity says what it has to the others (owner = it owns that one and minds what happens to it). Kinds live in LINK below.
+// tags: alive, npc (has meters), speaks (can be Llama's voice), witness (reacts to crimes it sees), heavy, flammable, sittable, drinkable, lightable, breaks:false
 // react[action] = {t:text, d:damage to you, f:fact for Llama instead of printing, q:quote line, soft:text when gentle, dies}
 // op = opinion multipliers per category (negative flips it: a thief guildmate would like theft)
 const E={
- chair:{al:'chair',intro:'a chair',owner:'barkeep',look:'A wobbly wooden chair.',heavy:'It will not fit, even on your back. You wear it like a sad turtle, then give up.',flammable:'The chair goes up in flames.',sittable:'You sit. It wobbles. Peace, briefly.'},
- mug:{al:'mug|ale|drink',intro:'a mug of ale',owner:'barkeep',look:o=>o.empty?'An empty mug.':'A mug of suspicious ale.',drinkable:1},
- candle:{al:'candle|flame',intro:'a lit candle',owner:'barkeep',look:o=>o.lit?'A lit candle.':'A dead candle.',init:{lit:1},breaks:false,lightable:'The candle goes out. Moody.'},
+ chair:{al:'chair',intro:'a chair',look:'A wobbly wooden chair.',heavy:'It will not fit, even on your back. You wear it like a sad turtle, then give up.',flammable:'The chair goes up in flames.',sittable:'You sit. It wobbles. Peace, briefly.'},
+ mug:{al:'mug|ale|drink',intro:'a mug of ale',look:o=>o.empty?'An empty mug.':'A mug of suspicious ale.',drinkable:1},
+ candle:{al:'candle|flame',intro:'a lit candle',look:o=>o.lit?'A lit candle.':'A dead candle.',init:{lit:1},breaks:false,lightable:'The candle goes out. Moody.'},
  cat:{al:'cat|kitty',intro:'a cat',alive:1,npc:1,small:1,ord:2,warmth:.5,temper:1.5,
   desc:'a fat, judgmental tavern cat',lash:{at:60,dmg:1,text:'The cat claws you.'},twitch:'The cat’s tail lashes.',
   look:'A fat cat. It judges you.',looks:{dead:'A very still cat.'},dodge:['The cat dodges and retaliates.',2],
@@ -49,7 +50,7 @@ const E={
    drink:{t:'The cat knocks the mug over.'},kill:{t:'The cat goes still. The room goes very quiet.',dies:1}}},
  barkeep:{al:'barkeep|brom|bartender|keeper',intro:'Brom the barkeep',nm:'Brom',alive:1,npc:1,speaks:1,witness:1,ord:1,warmth:1,temper:1,
   desc:'a gruff, sarcastic barkeep in a small fantasy tavern',lash:{at:60,dmg:3,text:'Brom clobbers you.'},twitch:'Brom’s eye twitches.',
-  look:'Brom. Built like a fridge.',heavy:'Brom is far too heavy to carry.',style:'speaks in a dry, blunt way, in short sentences, without name-calling',bio:'He owns this tavern.',gift:'Brom accepts the {i} and calms down a little.',as:{pet:'creepy'},
+  look:'Brom. Built like a fridge.',heavy:'Brom is far too heavy to carry.',style:'speaks in a dry, blunt way, in short sentences, without name-calling',bio:'He owns this tavern.',links:{chair:'owner',mug:'owner',candle:'owner',cat:'owner'},gift:'Brom accepts the {i} and calms down a little.',as:{pet:'creepy'},
   talk:(P,q)=>/buy|sell|menu|price|order/.test(q||'')?['“Ale. That’s the whole menu. Three coppers, and you owe me for the damage.”','Brom sells only ale, three coppers a mug, and wants payment for the damage.']:[P.ang>=30?'“Touch one more thing.”':P.aff<=-30?'“Get out of my sight.”':P.aff>=30?'“You’re alright, for a menace.”':'“Break it, you buy it.”'],
   react:{scare:{t:'“Boo yourself,” says Brom.',f:'Brom is unimpressed by the threat.'},insult:{t:'Brom’s jaw tightens.'},compliment:{t:'Brom blushes, somehow.'},
    kiss:{t:'“That costs extra.”',f:'Brom is unimpressed by the kiss.'},pet:{t:'Brom removes your arm.',soft:'Brom permits it, deeply confused.'},
@@ -65,14 +66,22 @@ const E={
    hit:{t:'Pip flails his spear at you and mostly misses.',d:1},smell:{t:'Boiled leather and nervousness.'}}}};
 const SCENE=window.SCENE||['chair','mug','candle','cat','barkeep','pip'];
 const names=Object.fromEntries(SCENE.map(k=>[k,E[k].al]));
+// link kinds: how strongly the linked one reacts, per act category, when something happens to what it is linked to. A kind with no entry for a category means no reaction.
+// r: strength per category. owns: the linked one is the owner of what it is linked to. of: how the prompt names the linked thing ({w} the linked character, {s} the thing). fact: tail added to the facts Llama reads about the thing.
+const LINK={owner:{owns:1,r:{hostile:.5,theft:1,murder:1},of:"{w}'s {s}",fact:'which belongs to {w}'}};
+const linksTo=k=>SCENE.filter(w=>w!==k&&E[w].links&&E[w].links[k]).map(w=>({who:w,kind:E[w].links[k]})); // who in this scene is linked to k, and how
+const ownerOf=k=>(linksTo(k).find(l=>(LINK[l.kind]||{}).owns)||{}).who; // absent owners are simply not found
+const fill=(t,w,s)=>t.replace('{w}',w).replace('{s}',s);
+const linkFact=k=>{const l=linksTo(k).find(l=>(LINK[l.kind]||{}).fact);return l?', '+fill(LINK[l.kind].fact,nm(l.who),k):''}; // e.g. ', which belongs to Brom'
 // category: [affection change, anger change]
 const WEIGHTS={kind:[2,-8],hostile:[-5,25],creepy:[-3,15],theft:[-4,15],rude:[-4,20],neutral:[0,0],murder:[-60,80]};
 const CAT={extinguish:'neutral',kill:'murder',break:'hostile',take:'theft',drop:'neutral',give:'kind',throw:'hostile',hit:'hostile',burn:'hostile',explode:'hostile',scare:'rude',insult:'rude',compliment:'kind',talk:'neutral',kiss:'creepy',pet:'kind',drink:'neutral',eat:'creepy',sit:'neutral',hide:'neutral',smell:'neutral',dance:'neutral',look:'neutral'};
 const NOTE={hit:'hit',break:'smashed',throw:'threw something at',burn:'set fire to',explode:'tried to blow up',insult:'insulted',scare:'threatened',kiss:'kissed',take:'stole',pet:'petted',kill:'killed'};
 const PAST={kill:'killed',extinguish:'put out',break:'smashed',take:'took',drop:'dropped',give:'gave a gift to',throw:'threw',hit:'hit',burn:'set fire to',explode:'tried to blow up',scare:'threatened',insult:'insulted',compliment:'complimented',talk:'talked to',kiss:'kissed',pet:'petted',drink:'drank from',eat:'tried to eat',sit:'sat on',hide:'hid behind',smell:'sniffed',dance:'danced for'};
 const ev=s=>EV.push(s); // plain facts about what just happened; this, not the raw log, is what Llama reads
-const BACKSTORY=/\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten|twenty|thirty|forty|fifty|many|several|few|countless)\s+(years?|decades?)\b|\bnigh on\b|\bI(?:'m| am) (?:dead|a ghost|a corpse)\b|\bmy (father|mother|dad|mum|mom|wife|husband|son|daughter|grandfather|grandmother|brother|sister)\b/i;
-function cleanReply(s){const parts=s.match(/[^.!?]+[.!?]+["”']?\s*|[^.!?]+$/g)||[s],keep=parts.filter(x=>!BACKSTORY.test(x));let r=(keep.length?keep.join(''):s).trim();if((r.match(/"/g)||[]).length%2)r=(/^\s*"/.test(s)&&!/^"/.test(r))?'"'+r:r+'"';return r} // the 1B model invents histories; sentences that claim one are dropped, because the game is the source of truth
+const BACKSTORY=/\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten|twenty|thirty|forty|fifty|many|several|few|countless)\s+(years?|decades?)\b|\bnigh on\b|\bI(?:['’]m| am) (?:dead|a ghost|a corpse)\b|\byou(?:['’]re| are) dead\b(?! to me| meat)|\bmy (father|mother|dad|mum|mom|wife|husband|son|daughter|grandfather|grandmother|brother|sister)\b/i;
+const MAX_SENT=2; // the prompt asks for one or two short sentences; the 1B model ignores that, so the code enforces it
+function cleanReply(s){const parts=s.match(/[^.!?]+[.!?]+["”']?\s*|[^.!?]+$/g)||[s],keep=parts.filter(x=>!BACKSTORY.test(x));let r=(keep.length?keep:parts).slice(0,MAX_SENT).join('').trim();if(/^\s*"/.test(s))r='"'+r.replace(/^"+|"+$/g,'')+'"';else if((r.match(/"/g)||[]).length%2)r+='"';return r} // the 1B model invents histories; sentences that claim one are dropped, because the game is the source of truth. Then at most MAX_SENT sentences, still wrapped in quotes if the model quoted itself
 function trimSentence(s){s=s.trim();if(/[.!?]["”']?$/.test(s))return s;const m=[...s.matchAll(/[.!?]["”']?(?=\s|$)/g)].pop();return m&&m.index+m[0].length>=12?s.slice(0,m.index+m[0].length):s.replace(/[,;:\s]+$/,'')+'…'}
 const TONE={furious:'furious and ready to fight',angry:'angry and hostile',hate:'cold and hateful',wary:'wary and unfriendly',fond:'warm and fond',friendly:'friendly, in a gruff way',neutral:'grumpy and neutral'};
 
@@ -102,8 +111,11 @@ const introList=()=>joinList(SCENE.map(k=>E[k].intro));
 const roomNow=()=>joinList(SCENE.filter(k=>!is(k,'gone')).map(k=>E[k].intro));
 // everything Llama is told, built from game state only. The model never sees numbers, only the conclusion.
 function buildPrompt(said,happened,k){
- const B=NPCS[k],D=E[k],notes=B.mem.slice(-3).map(m=>m.t+(m.n>1?` (${m.n} times)`:'')).join(' ');
- return `You voice ${D.nm}, ${D.desc}. ${D.nm} ${D.style||'speaks plainly in short sentences'}.${D.bio?' '+D.bio:''} In the room: ${roomNow()}. ${D.nm}'s mood right now: ${mood(k)}.${notes?' Remembers: '+notes:''}\nThe game already decided what happens. Use only the facts given; invent no events, items, family, years or backstory.\nPlayer: ${said}\nWhat happened: ${happened.trim()||'Nothing physical, the player only talks.'}\nReply with ${D.nm}'s spoken answer only, one or two short sentences, in that mood.`}
+ const B=NPCS[k],D=E[k],rm=reasonMem(k),notes=B.mem.filter(m=>m!==rm).slice(-3).map(m=>m.t+(m.n>1?` (${m.n} times)`:'')).join(' '),why=rm?reason(k,rm):'';
+ return `You voice ${D.nm}, ${D.desc}. ${D.nm} ${D.style||'speaks plainly in short sentences'}.${D.bio?' '+D.bio:''} In the room: ${roomNow()}. ${D.nm}'s mood right now: ${mood(k)}.${why?' Reason: '+why:''}${notes?' Remembers: '+notes:''}\nThe game already decided what happens. Use only the facts given; invent no events, items, family, years or backstory.\nPlayer: ${said}\nWhat happened: ${happened.trim()||'Nothing physical, the player only talks.'}\nReply with ${D.nm}'s spoken answer only, one or two short sentences, in that mood.`}
+// the true reason for how a speaker feels: the latest thing done to something linked to them. Built from the link table and memory, never from the model.
+const reasonMem=k=>[...NPCS[k].mem].reverse().find(x=>x.s&&x.s!==k&&E[k].links&&E[k].links[x.s]); // latest remembered act on something this speaker is linked to
+const reason=(k,m)=>`the player ${NOTE[m.v]} ${fill(((LINK[E[k].links[m.s]]||{}).of)||'{s}',E[k].nm,E[m.s].nm||m.s)}.`; // said once in the prompt, so it is left out of the plain memory list
 function say(t,c){const p=document.createElement('p');p.textContent=cap(t);if(c)p.className=c;$('log').append(p);$('log').scrollTop=1e9;return p}
 function reset(){hp=10;bag=[];last=pending=null;S={};NPCS={};for(const k of SCENE){S[k]={...(E[k].init||{})};if(E[k].npc)NPCS[k]={aff:0,ang:0,flags:{},mem:[],rep:{}}}
  $('log').innerHTML='';say(cap(introList())+'. Behave. (You won’t.)');stats()}
@@ -117,17 +129,17 @@ const quip=(canned,fact,who)=>{if(window.narrate)pend.push({canned,fact,who});el
 // who is affected by this action, in which category, how strongly
 function effects(v,n,t){
  const tgt=(v==='throw'||v==='give')&&t?t:n,X=E[tgt];let c=CAT[v];
- if(v==='drink')return E[n].alive&&t&&E[t].owner?[{who:E[t].owner,cat:'rude',m:.3,subj:t}]:[];
+ if(v==='drink')return E[n].alive&&t&&ownerOf(t)?[{who:ownerOf(t),cat:'rude',m:.3,subj:t}]:[];
  if(X.as&&X.as[v])c=X.as[v];
  const corpseAct=is(tgt,'body')&&X.alive&&v!=='kill'; // doing something to a body (the killing blow itself is still murder): nobody is killing it any more, but onlookers mind
  if(corpseAct){if(c==='hostile'||c==='murder')c='rude';else if(c==='theft'||c==='kind')c='creepy'}
  if(v==='give'&&is(n,'body')&&E[n].alive)c='creepy'; // handing someone a body
  const out=[];
  if(X.npc)out.push({who:tgt,cat:c,m:1,direct:true,subj:tgt});
- else if(X.owner&&(c==='hostile'||c==='theft'))out.push({who:X.owner,cat:c,m:c==='theft'?1:.5,subj:tgt}); // property damage
+ for(const l of linksTo(tgt)){const m=((LINK[l.kind]||{}).r||{})[c];if(m&&E[l.who].npc&&!out.some(o=>o.who===l.who))out.push({who:l.who,cat:c,m,subj:tgt,link:l.kind})} // whoever is linked to the target minds what happens to it (an owner and their property or pet)
  if((['hostile','theft','rude','murder'].includes(c)&&(X.npc||c==='theft'))||(corpseAct&&c!=='neutral'))for(const w of SCENE)if(E[w].witness&&w!==tgt&&!out.some(o=>o.who===w))out.push({who:w,cat:c,m:c==='murder'?1:.3,subj:tgt}); // anyone watching
  return out}
-function note(P,v,s){if(!NOTE[v])return;const t=`The player ${NOTE[v]} ${nm(s)}.`;const L=P.mem[P.mem.length-1];if(L&&L.t===t)L.n++;else{P.mem.push({t,n:1});if(P.mem.length>5)P.mem.shift()}}
+function note(P,v,s){if(!NOTE[v])return;const t=`The player ${NOTE[v]} ${nm(s)}.`;const L=P.mem[P.mem.length-1];if(L&&L.t===t)L.n++;else{P.mem.push({t,n:1,s,v});if(P.mem.length>5)P.mem.shift()}}
 function apply(e,v){
  if(!S[e.who]||!can(e.who,'sees'))return; // not in this scene, or cannot notice anything
  if(mod==='secret'&&Math.random()<.5)return say('Nobody noticed. Suspiciously competent.');
@@ -154,7 +166,7 @@ function act(v,n,t){
  const o=S[n],x=E[n],body=is(n,'body'),live=x.alive&&can(n,'resists'),N=nmx(n),R=()=>rel(v,n,t),rx=can(n,'reacts')?(x.react||{}):{},r=rx[v]||(v==='break'&&rx.hit)||{},sp=q=>q.f?quip(q.t,q.f,n):q.q?quip(q.t,null,n):say(q.t);
  if((!can(n,'speak')&&v==='talk')||(!can(n,'hears')&&['scare','insult','compliment'].includes(v)))return say(`${cap(N)} does not answer.`);
  {const to=(v==='give'||v==='throw')&&t?t:n;if(E[to].speaks&&can(to,'speak')&&!talkTo&&(v==='talk'||CAT[v]!=='neutral'))talkTo=to} // who you addressed or acted on; quiet actions (smell, sit) do not make anyone speak
- if(v!=='look')ev(v==='give'&&t?`The player gave ${N} to ${nmx(t)}.`:v==='throw'&&t?`The player threw ${N} at ${nmx(t)}.`:`The player ${PAST[v]||'did something to'} ${N}.`);
+ if(v!=='look')ev(v==='give'&&t?`The player gave ${N} to ${nmx(t)}.`:v==='throw'&&t?`The player threw ${N} at ${nmx(t)}.`:`The player ${PAST[v]||'did something to'} ${N}${linkFact(n)}.`);
  if(o.broken&&!['look','take','throw'].includes(v))return say(`The ${n} is in pieces. Your handiwork.`);
  switch(v){
  case 'look':{const s=stOf(n).find(s=>STATUS[s].look);if(s)return say((x.looks&&x.looks[s])||`${cap(nm(n))} ${STATUS[s].look}.`)}return say((typeof x.look==='function'?x.look(o):x.look)+(o.burnt?' Charred.':'')+(o.broken?' Broken.':''));
@@ -222,11 +234,12 @@ async function go(){
  for(const P of Object.values(NPCS))P.ang=Math.max(0,P.ang-5); // moods cool off, grudges (affection, flags) do not
  stats();
  if(!window.narrate)return;
- const vk=voice();for(const p of pend){if(vk&&p.who===vk){if(p.fact)facts.push(p.fact)}else say(p.canned)} // the voiced one's lines become Llama's facts, everyone else's print as they are
+ const vk=hp>0?voice():null;for(const p of pend){if(vk&&p.who===vk){if(p.fact)facts.push(p.fact)}else say(p.canned)} // the voiced one's lines become Llama's facts, everyone else's print as they are
  if(vk)await narrate(raw,EV.slice(0,5).join(' ')+' '+facts.join(' '),vk)}
 $('go').onclick=go;$('in').onkeydown=e=>{if(e.key==='Enter')go()};
 $('dbgBtn').onclick=()=>{const d=$('dbg');d.hidden=!d.hidden;$('dbgBtn').textContent=d.hidden?'Show meters':'Hide meters'};
-for(const c of ['look','scare the cat','sit and drink','compliment Brom','restart']){const b=document.createElement('button');b.textContent=c;b.onclick=()=>{$('in').value=c;go()};$('chips').append(b)}
+const chipName=k=>E[k].nm||'the '+k;{const[a,b]=npcs();var CHIPS=['look',b&&'scare '+chipName(b),'sit and drink',a&&'compliment '+chipName(a),'restart'].filter(Boolean)}
+for(const c of CHIPS){const b=document.createElement('button');b.textContent=c;b.onclick=()=>{$('in').value=c;go()};$('chips').append(b)}
 reset();
 </script>
 <script type="module">
@@ -237,7 +250,7 @@ try{
  const vec=async t=>(await embed(t,{pooling:'mean',normalize:true})).data;
  const bank=[];for(const [k,[,ex]] of Object.entries(A))for(const e of [k,...ex])bank.push([k,await vec(e)]);
  brain=async c=>{const q=await vec(c);let best=['',0];for(const [k,v] of bank){const s=v.reduce((a,x,i)=>a+x*q[i],0);if(s>best[1])best=[k,s]}return best};
- $('status').textContent='Brain ready. (v16)';
+ $('status').textContent='Brain ready. (v18)';
 }catch(e){$('status').textContent='Brain failed, keywords only: '+e.message}
 </script><script type="module">
 const btn=document.getElementById('chat'),log=document.getElementById('log'),ld=document.getElementById('ld'),bar=document.getElementById('ldbar'),ldt=document.getElementById('ldt');
