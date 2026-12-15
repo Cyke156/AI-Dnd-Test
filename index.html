@@ -1,9 +1,10 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>The One-Room Tavern</title><style>
 :root{color-scheme:light}*{box-sizing:border-box}html,body{height:100%;margin:0}
 body{background:#fff;color:#000;font:17px/1.5 Georgia,serif;display:flex;flex-direction:column;max-width:40rem;margin:auto;padding:0 12px}
-h1{font-size:1.4rem;margin:12px 0 0}#stats{border-block:3px double #000;padding:4px 0}#log{flex:1;overflow-y:auto;min-height:0}.you{font-weight:bold}
+h1{font-size:1.4rem;margin:12px 0 0}#stats{border-top:3px double #000;padding:4px 0}#dbg{font:12px/1.3 monospace;border-bottom:3px double #000;padding:2px 0 4px}#log{flex:1;overflow-y:auto;min-height:0}.you{font-weight:bold}
+#ld{position:fixed;inset:0;background:#fff;z-index:9;display:flex;align-items:center;justify-content:center;text-align:center;padding:20px}#ld[hidden]{display:none}progress{width:80%;height:18px}
 #chips,#bar{display:flex;flex-wrap:wrap;gap:6px;padding:4px 0}button,input{font:inherit;color:#000;background:#fff;border:2px solid #000;padding:6px 10px}input{flex:1;min-width:0}
-</style></head><body><h1>The One-Room Tavern</h1><div id="status">Loading brain…</div><button id="chat">Turn on chatty mode (Llama 1B, big download)</button><div id="stats"></div><div id="log"></div><div id="chips"></div>
+</style></head><body><h1>The One-Room Tavern</h1><div id="status">Loading brain…</div><button id="chat">Turn on chatty mode (Llama 1B, big download)</button><button id="dbgBtn">Hide meters</button><div id="ld" hidden><div><p id="ldt">Waking Brom up…</p><progress id="ldbar" max="100" value="0"></progress><p><small>Chatty mode stays on after this. The first time downloads the model, later loads come from your tablet’s storage.</small></p><button id="ldskip">Play without it for now</button></div></div><div id="stats"></div><div id="dbg"></div><div id="log"></div><div id="chips"></div>
 <div id="bar"><input id="in" placeholder="What do you do?" autocomplete="off"><button id="go">Do it</button></div>
 <script>
 const $=id=>document.getElementById(id);
@@ -31,33 +32,91 @@ smell:['smell|sniff',['use my nose']],
 dance:['dance|sing',['perform for everyone']],
 look:['look|examine|inspect|check|observe',['what is around me']]};
 const names={chair:'chair',mug:'mug|ale|drink',candle:'candle|flame',cat:'cat|kitty',barkeep:'barkeep|brom|bartender|keeper'};
-let hp,anger,bag,S,last,pending,mod,brain,quote='';
-function say(t,c){const p=document.createElement('p');p.textContent=t.charAt(0).toUpperCase()+t.slice(1);if(c)p.className=c;$('log').append(p);$('log').scrollTop=1e9}
-function reset(){hp=10;anger=0;bag=[];last=pending=null;S={chair:{},mug:{},candle:{lit:1},cat:{},barkeep:{}};$('log').innerHTML='';say('A chair, a mug of ale, a lit candle, a cat and Brom the barkeep. Behave. (You won’t.)');stats()}
-function stats(){$('stats').textContent=`HP ${Math.max(hp,0)}. Brom’s anger ${anger}. Bag: ${bag.join(', ')||'empty'}.`}
-function hurt(n){hp-=n;say(`You take ${n} damage.`)}
-function mad(n){if(mod==='secret'&&Math.random()<.5)return say('Nobody noticed. Suspiciously competent.');anger+=mod==='rough'?n+1:n;if(anger>=4){say('Brom clobbers you.');hurt(3)}else say('Brom’s eye twitches.')}
+
+// ---- relationship system: NPCs are data, one weight table serves everyone ----
+// warmth scales positive affection, temper scales anger gains. lash = what happens when anger boils over.
+const NPC_DATA={
+ barkeep:{name:'Brom',desc:'a gruff, sarcastic barkeep in a small fantasy tavern',aff:0,ang:0,warmth:1,temper:1,flags:{},mem:[],rep:{},
+  lash:{at:60,dmg:3,text:'Brom clobbers you.'},twitch:'Brom’s eye twitches.'},
+ cat:{name:'the cat',desc:'a fat, judgmental tavern cat',aff:0,ang:0,warmth:.5,temper:1.5,flags:{},mem:[],rep:{},
+  lash:{at:60,dmg:1,text:'The cat claws you.'},twitch:'The cat’s tail lashes.'}};
+const OWNER={chair:'barkeep',mug:'barkeep',candle:'barkeep'}; // props and who cares about them
+// category: [affection change, anger change]
+const WEIGHTS={kind:[2,-8],hostile:[-5,25],creepy:[-3,15],theft:[-4,15],rude:[-4,20],neutral:[0,0]};
+const CAT={extinguish:'neutral',break:'hostile',take:'theft',drop:'neutral',give:'kind',throw:'hostile',hit:'hostile',burn:'hostile',explode:'hostile',scare:'rude',insult:'rude',compliment:'kind',talk:'neutral',kiss:'creepy',pet:'kind',drink:'neutral',eat:'creepy',sit:'neutral',hide:'neutral',smell:'neutral',dance:'neutral',look:'neutral'};
+const NOTE={hit:'hit',break:'smashed',throw:'threw something at',burn:'set fire to',explode:'tried to blow up',insult:'insulted',scare:'threatened',kiss:'kissed',take:'stole',pet:'petted'};
+
+let hp,bag,S,last,pending,mod,brain,quote='',NPCS;
+const isNpc=k=>k in NPC_DATA;
 const nm=n=>n==='barkeep'?'Brom':'the '+n;
+const cap=s=>s.charAt(0).toUpperCase()+s.slice(1);
+const clamp=(x,a,b)=>Math.min(b,Math.max(a,x));
+function say(t,c){const p=document.createElement('p');p.textContent=cap(t);if(c)p.className=c;$('log').append(p);$('log').scrollTop=1e9}
+function reset(){hp=10;bag=[];last=pending=null;NPCS=structuredClone(NPC_DATA);S={chair:{},mug:{},candle:{lit:1},cat:{},barkeep:{}};$('log').innerHTML='';say('A chair, a mug of ale, a lit candle, a cat and Brom the barkeep. Behave. (You won’t.)');stats()}
+function mood(k){const P=NPCS[k];
+ if(P.ang>=60)return'furious and ready to fight';
+ if(P.ang>=30)return'angry and hostile';
+ if(P.aff<=-50)return'cold and hateful';
+ if(P.aff<=-15)return'wary and unfriendly';
+ if(P.aff>=50)return'warm and fond';
+ if(P.aff>=15)return'friendly, in a gruff way';
+ return'grumpy and neutral'}
+function dbg(){return Object.values(NPCS).map(P=>{const f=Object.keys(P.flags);return `${cap(P.name.replace('the ',''))}: aff ${Math.round(P.aff)}, ang ${Math.round(P.ang)}${f.length?' ['+f.join(',')+']':''}`}).join(' | ')}
+function stats(){$('stats').textContent=`HP ${Math.max(hp,0)}. Brom is ${mood('barkeep')}. Bag: ${bag.join(', ')||'empty'}.`;$('dbg').textContent=dbg()}
+function hurt(n){hp-=n;say(`You take ${n} damage.`)}
+
+// who is affected by this action, in which category, and how strongly
+function effects(v,n,t){
+ const tgt=(v==='throw'||v==='give')&&t?t:n;let c=CAT[v];
+ if(v==='drink')return n==='cat'&&t==='mug'?[{who:'barkeep',cat:'rude',m:.3,subj:'mug'}]:[];
+ if(v==='pet'&&tgt==='barkeep')c='creepy';
+ const out=[];
+ if(isNpc(tgt)){
+  out.push({who:tgt,cat:c,m:1,direct:true,subj:tgt});
+  if(tgt!=='barkeep'&&['hostile','theft','rude'].includes(c))out.push({who:'barkeep',cat:c,m:.3,subj:tgt}); // Brom sees you bully his cat
+ }else if(OWNER[tgt]&&(c==='hostile'||c==='theft'))out.push({who:OWNER[tgt],cat:c,m:c==='theft'?1:.5,subj:tgt}); // property damage
+ return out}
+function note(P,v,s){if(!NOTE[v])return;const t=`The player ${NOTE[v]} ${isNpc(s)?nm(s):'the '+s}.`;const L=P.mem[P.mem.length-1];if(L&&L.t===t)L.n++;else{P.mem.push({t,n:1});if(P.mem.length>5)P.mem.shift()}}
+function apply(e,v){
+ if(mod==='secret'&&Math.random()<.5)return say('Nobody noticed. Suspiciously competent.');
+ const P=NPCS[e.who];let [da,dg]=WEIGHTS[e.cat],m=e.m;
+ if(mod==='soft'&&e.cat==='hostile')m*=.2;
+ da*=m;dg*=m;
+ if(dg>0){dg*=P.temper;if(mod==='rough')dg*=1.5}
+ const r=P.rep[v]||0,fade=1/(1+.5*r); // spamming the same nice thing pays less each time
+ if(da>0)da*=P.warmth*fade*Math.max(.25,1-.25*Object.keys(P.flags).length); // grudges make kindness worth less
+ if(dg<0)dg*=fade;
+ if(da>0||dg<0)P.rep[v]=r+1;
+ P.aff=clamp(P.aff+da,-100,100);P.ang=clamp(P.ang+dg,0,100);
+ if(e.cat==='hostile'&&e.direct&&mod!=='soft')P.flags.attacked=1;
+ if(v==='burn'&&e.subj==='chair')P.flags.arson=1;
+ if(v==='take'&&e.cat==='theft')P.flags.thief=1;
+ if(Math.abs(da)>=3||dg>=15)note(P,v,e.subj);
+ if(dg>=5){if(P.ang>=P.lash.at){say(P.lash.text);hurt(P.lash.dmg);P.ang-=20}else say(P.twitch)}}
+function rel(v,n,t){for(const e of effects(v,n,t))apply(e,v)}
+
 function act(v,n,t){
- const o=S[n],cat=n==='cat',man=n==='barkeep',live=cat||man,N=nm(n);
+ const o=S[n],cat=n==='cat',man=n==='barkeep',live=cat||man,N=nm(n),R=()=>rel(v,n,t),B=NPCS.barkeep;
  if(o.broken&&!['look','take','throw'].includes(v))return say(`The ${n} is in pieces. Your handiwork.`);
  switch(v){
  case 'look':return say({chair:'A wobbly wooden chair.',mug:o.empty?'An empty mug.':'A mug of suspicious ale.',candle:o.lit?'A lit candle.':'A dead candle.',cat:'A fat cat. It judges you.',barkeep:'Brom. Built like a fridge.'}[n]+(o.burnt?' Charred.':'')+(o.broken?' Broken.':''));
- case 'take':if(live){say(`${N} strongly objects.`);return hurt(1)}if(n==='chair')return say('It will not fit, even on your back. You wear it like a sad turtle, then give up.');if(bag.includes(n))return say('Already yours, klepto.');bag.push(n);say(`You pocket ${N}.`);return mad(1);
+ case 'take':if(live){say(`${N} strongly objects.`);return hurt(1)}if(n==='chair')return say('It will not fit, even on your back. You wear it like a sad turtle, then give up.');if(bag.includes(n))return say('Already yours, klepto.');bag.push(n);say(`You pocket ${N}.`);return R();
  case 'drop':if(!bag.includes(n))return say(`You aren’t holding ${N}.`);bag=bag.filter(x=>x!==n);return say(`You drop ${N}.`);
- case 'give':if(!t)return say(`Give ${N} to whom?`);if(live)return say('You cannot hand out living things.');if(t==='barkeep'){bag=bag.filter(x=>x!==n);anger=Math.max(0,anger-1);return say(`Brom accepts the ${n} and calms down a little.`)}return say(`${nm(t)} does not care about your gift.`);
- case 'throw':if(live){say(`Throwing ${N} goes badly.`);hurt(2);return mad(1)}bag=bag.filter(x=>x!==n);say(`You hurl ${N}${t?' at '+nm(t):''}.`);if(n!=='candle')o.broken=1;if(t==='cat'){say('The cat dodges and retaliates.');hurt(2)}return mad(t==='barkeep'?3:1);
- case 'hit':case 'break':if(mod==='soft')return say(`You gently tap ${N}. Thrilling.`);if(live){say(`${N} hits back.`);hurt(2);return mad(2)}o.broken=1;say(`${N} breaks.`);return mad(1);
- case 'burn':if(live){say(`${N} smacks the flame away.`);return mad(2)}if(!S.candle.lit)return say('Your fire source is out.');if(n!=='chair')return say(`${N} won’t burn.`);o.burnt=1;say('The chair goes up in flames.');return mad(2);
+ case 'give':if(!t)return say(`Give ${N} to whom?`);if(live)return say('You cannot hand out living things.');if(t==='barkeep'){bag=bag.filter(x=>x!==n);say(`Brom accepts the ${n} and calms down a little.`);return R()}return say(`${nm(t)} does not care about your gift.`);
+ case 'throw':if(live){say(`Throwing ${N} goes badly.`);hurt(2);return R()}bag=bag.filter(x=>x!==n);say(`You hurl ${N}${t?' at '+nm(t):''}.`);if(n!=='candle')o.broken=1;if(t==='cat'){say('The cat dodges and retaliates.');hurt(2)}return R();
+ case 'hit':case 'break':if(mod==='soft'){say(`You gently tap ${N}. Thrilling.`);return R()}if(live){say(`${N} hits back.`);hurt(2);return R()}o.broken=1;say(`${N} breaks.`);return R();
+ case 'burn':if(live){say(`${N} smacks the flame away.`);return R()}if(!S.candle.lit)return say('Your fire source is out.');if(n!=='chair')return say(`${N} won’t burn.`);o.burnt=1;say('The chair goes up in flames.');return R();
  case 'extinguish':if(n==='candle'){o.lit=0;return say('The candle goes out. Moody.')}if(o.burnt)return say('You stamp out the smoulder.');return say('It is not on fire.');
  case 'explode':return say(`No explosives. You glare at ${N}. It survives.`);
- case 'scare':if(cat)return say('The cat puffs up and vanishes under the table, then returns to glare.');if(man){say('“Boo yourself,” says Brom.');return mad(1)}return say(`${N} is not the nervous type.`);
- case 'insult':if(man)return mad(2);return say(cat?'The cat has heard worse from better.':`${N} takes it well.`);
- case 'compliment':if(man){anger=Math.max(0,anger-1);return say('Brom blushes, somehow.')}return say(cat?'The cat agrees with you.':`${N} is flattered, presumably.`);
- case 'talk':if(man&&/buy|sell|menu|price|order/.test(quote||''))return say('“Ale. That’s the whole menu. Three coppers, and you owe me for the damage.”');return say(man?(anger?'“Touch one more thing.”':'“Break it, you buy it.”'):cat?'“Mrrp.”':`You chat with ${N}. Concerning.`);
- case 'kiss':if(man){say('“That costs extra.”');return mad(1)}if(cat){say('The cat allows one second, then claws.');return hurt(1)}return say(`You kiss ${N}. Everyone saw.`);
- case 'pet':if(man){say(mod==='soft'?'Brom permits it, deeply confused.':'Brom removes your arm.');return mod==='soft'?0:mad(1)}return say(cat?'The cat purrs. Something likes you.':`You cuddle ${N}. Get help with that.`);
- case 'drink':if(cat&&t==='mug'){say('The cat knocks the mug over.');S.mug.empty=1;return mad(1)}if(n!=='mug')return say(`You cannot drink ${N}.`);if(o.empty)return say('Empty.');o.empty=1;hp=Math.min(10,hp+2);return say('You chug the ale. Up to 2 HP back.');
+ case 'scare':if(cat){say('The cat puffs up and vanishes under the table, then returns to glare.');return R()}if(man){say('“Boo yourself,” says Brom.');return R()}return say(`${N} is not the nervous type.`);
+ case 'insult':if(man){say('Brom’s jaw tightens.');return R()}if(cat){say('The cat has heard worse from better.');return R()}return say(`${N} takes it well.`);
+ case 'compliment':if(man){say('Brom blushes, somehow.');return R()}if(cat){say('The cat agrees with you.');return R()}return say(`${N} is flattered, presumably.`);
+ case 'talk':if(man&&/buy|sell|menu|price|order/.test(quote||''))return say('“Ale. That’s the whole menu. Three coppers, and you owe me for the damage.”');
+  if(man)return say(B.ang>=30?'“Touch one more thing.”':B.aff<=-30?'“Get out of my sight.”':B.aff>=30?'“You’re alright, for a menace.”':'“Break it, you buy it.”');
+  return say(cat?'“Mrrp.”':`You chat with ${N}. Concerning.`);
+ case 'kiss':if(man){say('“That costs extra.”');return R()}if(cat){say('The cat allows one second, then claws.');hurt(1);return R()}return say(`You kiss ${N}. Everyone saw.`);
+ case 'pet':if(man){if(mod==='soft')return say('Brom permits it, deeply confused.');say('Brom removes your arm.');return R()}if(cat){say('The cat purrs. Something likes you.');return R()}return say(`You cuddle ${N}. Get help with that.`);
+ case 'drink':if(cat&&t==='mug'){say('The cat knocks the mug over.');S.mug.empty=1;return R()}if(n!=='mug')return say(`You cannot drink ${N}.`);if(o.empty)return say('Empty.');o.empty=1;hp=Math.min(10,hp+2);return say('You chug the ale. Up to 2 HP back.');
  case 'eat':if(live){say(`${N} is not food.`);return hurt(1)}return say(`You taste ${N}. Regret.`);
  case 'sit':if(n==='chair')return say('You sit. It wobbles. Peace, briefly.');return say(`Do not sit on ${N}.`);
  case 'hide':return say(`You hide behind ${N}. Your butt is visible.`);
@@ -98,9 +157,12 @@ async function go(){
  else{pending=null;
   const parts=[];for(const p of t.split(/\bthen\b|\bwhile\b|[.;!]/))for(const [i,q] of p.split(/\band\b/).entries()){if(!q.trim())continue;if(i&&!keyword(q)&&parts.length)parts[parts.length-1]+=' and '+q;else parts.push(q)}
   for(const p of parts){if(hp<=0)break;await clause(p)}}
- if(hp<=0)say('You black out. Type restart.');stats();
+ if(hp<=0)say('You black out. Type restart.');
+ for(const P of Object.values(NPCS))P.ang=Math.max(0,P.ang-5); // moods cool off, grudges (affection, flags) do not
+ stats();
  if(window.narrate)await narrate(raw,[...$('log').children].slice(before+1).map(p=>p.textContent).join(' '))}
 $('go').onclick=go;$('in').onkeydown=e=>{if(e.key==='Enter')go()};
+$('dbgBtn').onclick=()=>{const d=$('dbg');d.hidden=!d.hidden;$('dbgBtn').textContent=d.hidden?'Show meters':'Hide meters'};
 for(const c of ['look','scare the cat','sit and drink','compliment Brom','restart']){const b=document.createElement('button');b.textContent=c;b.onclick=()=>{$('in').value=c;go()};$('chips').append(b)}
 reset();
 </script>
@@ -112,32 +174,43 @@ try{
  const vec=async t=>(await embed(t,{pooling:'mean',normalize:true})).data;
  const bank=[];for(const [k,[,ex]] of Object.entries(A))for(const e of [k,...ex])bank.push([k,await vec(e)]);
  brain=async c=>{const q=await vec(c);let best=['',0];for(const [k,v] of bank){const s=v.reduce((a,x,i)=>a+x*q[i],0);if(s>best[1])best=[k,s]}return best};
- $('status').textContent='Brain ready. (v8)';
+ $('status').textContent='Brain ready. (v10)';
 }catch(e){$('status').textContent='Brain failed, keywords only: '+e.message}
 </script><script type="module">
-const btn=document.getElementById('chat'),log=document.getElementById('log');
-btn.onclick=async()=>{
- btn.disabled=true;
+const btn=document.getElementById('chat'),log=document.getElementById('log'),ld=document.getElementById('ld'),bar=document.getElementById('ldbar'),ldt=document.getElementById('ldt');
+const ls={get:k=>{try{return localStorage.getItem(k)}catch{return null}},set:(k,v)=>{try{localStorage.setItem(k,v)}catch{}}};
+let on=false,starting=false;
+async function start(auto){
+ if(starting||on)return;
+ starting=true;btn.disabled=true;
+ ld.hidden=false;bar.value=0;ldt.textContent=auto?'Waking Brom up…':'Loading Llama…';
  try{
   const gpu=navigator.gpu&&await navigator.gpu.requestAdapter();
   if(!gpu)throw new Error('This browser has no WebGPU');
   navigator.storage?.persist?.();
   const {CreateWebWorkerMLCEngine}=await import('https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.85/+esm');
   const worker=new Worker('worker.js',{type:'module'});
-  const llm=await CreateWebWorkerMLCEngine(worker,'Llama-3.2-1B-Instruct-q4f32_1-MLC',{initProgressCallback:p=>btn.textContent='Loading Llama: '+Math.round(p.progress*100)+'%'});
-  btn.textContent='Chatty mode on';
+  const llm=await CreateWebWorkerMLCEngine(worker,'Llama-3.2-1B-Instruct-q4f32_1-MLC',{initProgressCallback:p=>{const pc=Math.round(p.progress*100);bar.value=pc;ldt.textContent=(auto?'Waking Brom up… ':'Loading Llama… ')+pc+'%';btn.textContent='Loading Llama: '+pc+'%'}});
   window.narrate=async(said,happened)=>{
    window.busy=true;
    const p=document.createElement('p');p.style.fontStyle='italic';log.append(p);
    let d=0;const tick=setInterval(()=>{p.textContent='Brom is thinking'+'.'.repeat(d++%4)},350);p.textContent='Brom is thinking';log.scrollTop=1e9;
    try{
-    const prompt=`You voice Brom, a gruff, sarcastic barkeep in a small fantasy tavern with a chair, a mug, a candle and a cat. The game has already decided what happens; never change it or add items.\nPlayer: ${said}\nWhat happened: ${happened}\nReply with Brom's spoken answer only, one or two short sentences.`;
+    // the code decides the mood and what he remembers; the model only voices it
+    const B=NPCS.barkeep,notes=B.mem.slice(-3).map(m=>m.t+(m.n>1?` (${m.n} times)`:'')).join(' ');
+    const prompt=`You voice Brom, ${B.desc}. The tavern has a chair, a mug, a candle and a cat. Brom's mood right now: ${mood('barkeep')}.${notes?' He remembers: '+notes:''}\nThe game already decided what happens; never change it or add items.\nPlayer: ${said}\nWhat happened: ${happened}\nReply with Brom's spoken answer only, one or two short sentences, in that mood.`;
     const stream=await llm.chat.completions.create({messages:[{role:'user',content:prompt}],max_tokens:60,temperature:0.8,stream:true});
     let out='';for await(const c of stream){clearInterval(tick);out+=c.choices[0]?.delta?.content||'';p.textContent='Brom: '+out;log.scrollTop=1e9}
    }catch(e){clearInterval(tick);p.textContent='Llama choked: '+e.message}
    window.busy=false;
   };
- }catch(e){btn.disabled=false;btn.textContent='Chatty mode failed: '+e.message+' (tap to retry)'}
-};
+  on=true;ls.set('chatty','1');
+  btn.textContent='Chatty mode on (tap to turn off)';
+ }catch(e){btn.textContent='Chatty mode failed: '+e.message+' (tap to retry)'}
+ btn.disabled=false;starting=false;ld.hidden=true;
+}
+btn.onclick=()=>{if(on){ls.set('chatty','0');location.reload()}else start(false)};
+document.getElementById('ldskip').onclick=()=>{ld.hidden=true};
+if(ls.get('chatty')==='1')start(true);
 </script>
 </body></html>
